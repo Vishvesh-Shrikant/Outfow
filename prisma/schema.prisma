@@ -1,0 +1,556 @@
+// Outflow: personal finance tracker schema (Prisma 6.19, PostgreSQL 15+).
+//
+// Some database rules can't be expressed in Prisma. They live in reviewed SQL
+// migrations (see prisma/migrations/0003_spec_alignment and docs/database.md):
+//   * CHECK constraints (positive amounts, status/timestamp consistency, ...)
+//   * Partial and expression indexes (live-row indexes, case-insensitive names)
+//   * Triggers: transaction guards, monthly summary maintenance, append-only audit
+// Don't remove them when creating future migrations. Review every generated
+// migration for DROP INDEX statements that target these indexes.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ---------------------------------------------------------------------------
+// Enums: only stable, application-defined states. User-defined values such as
+// category names are rows, not enums.
+// ---------------------------------------------------------------------------
+
+enum FinancialAccountType {
+  SAVINGS
+  CURRENT
+  CASH
+  WALLET
+  INVESTMENT
+}
+
+enum TransactionType {
+  DEBIT
+  CREDIT
+}
+
+enum TransactionSource {
+  MANUAL
+  RECURRING_PAYMENT
+}
+
+enum CategoryDirection {
+  DEBIT
+  CREDIT
+  BOTH
+}
+
+enum RecurrenceFrequency {
+  WEEKLY
+  MONTHLY
+  QUARTERLY
+  YEARLY
+}
+
+enum RecurringPaymentStatus {
+  ACTIVE
+  PAUSED
+  CANCELLED
+  EXPIRED
+}
+
+// UPCOMING, DUE and OVERDUE are derived from PENDING and dueDate.
+enum PaymentOccurrenceStatus {
+  PENDING
+  PAID
+  SKIPPED
+  CANCELLED
+}
+
+enum NotificationType {
+  PAYMENT_DUE
+  PAYMENT_OVERDUE
+  MONTHLY_RECAP
+}
+
+enum NotificationJobStatus {
+  PENDING
+  PROCESSING
+  ACCEPTED
+  RETRY_PENDING
+  FAILED
+  CANCELLED
+}
+
+enum NotificationAttemptOutcome {
+  ACCEPTED // provider accepted the request (2xx); it doesn't mean the user saw it
+  TRANSIENT_FAILURE // 429, 5xx, timeout: retry with backoff
+  PERMANENT_FAILURE // 400, 401, 403, 413: don't retry
+  SUBSCRIPTION_GONE // 404, 410: revoke the subscription
+  UNKNOWN // outcome lost, for example a crash after sending
+}
+
+enum NotificationPrivacy {
+  SHOW_AMOUNTS // payment name and amount on the lock screen
+  HIDE_AMOUNTS // payment name only
+  GENERIC // "You have a payment reminder"
+}
+
+enum Appearance {
+  SYSTEM
+  LIGHT
+  DARK
+}
+
+enum DashboardPeriod {
+  LAST_3_MONTHS
+  LAST_6_MONTHS
+  LAST_12_MONTHS
+  ALL_TIME
+}
+
+enum TransactionAuditAction {
+  CREATED
+  UPDATED
+  VOIDED
+}
+
+enum IdempotencyStatus {
+  PROCESSING
+  COMPLETED
+}
+
+// ---------------------------------------------------------------------------
+// Identity and Auth.js adapter models
+// ---------------------------------------------------------------------------
+
+model User {
+  id            String    @id @default(cuid())
+  name          String?
+  email         String?   @unique
+  emailVerified DateTime? @db.Timestamptz(3)
+  image         String?
+  passwordHash  String?
+  // IANA zone. Defines calendar months for analytics, recaps and due dates.
+  // Validated by a trigger, and changing it rebuilds this user's summaries.
+  timezone      String    @default("Asia/Kolkata") @db.VarChar(64)
+  currency      String    @default("INR") @db.Char(3)
+  createdAt     DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime  @updatedAt @db.Timestamptz(3)
+
+  accounts           Account[]
+  sessions           Session[]
+  preferences        UserPreference?
+  financialAccounts  FinancialAccount[]
+  categories         Category[]
+  subcategories      Subcategory[]
+  transactions       Transaction[]
+  recurringPayments  RecurringPayment[]
+  occurrences        PaymentOccurrence[]
+  summaries          MonthlyFinancialSummary[]
+  recaps             MonthlyRecap[]
+  pushSubscriptions  PushSubscription[]
+  notificationJobs   NotificationJob[]
+  audits             TransactionAudit[]
+  idempotencyRecords IdempotencyRecord[]
+}
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  user              User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String?
+  access_token      String?
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String?
+  session_state     String?
+
+  @@unique([provider, providerAccountId])
+  @@index([userId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expires      DateTime @db.Timestamptz(3)
+
+  @@index([userId])
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime @db.Timestamptz(3)
+
+  @@unique([identifier, token])
+}
+
+model UserPreference {
+  userId                      String              @id
+  user                        User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  appearance                  Appearance          @default(SYSTEM)
+  defaultDashboardPeriod      DashboardPeriod     @default(LAST_6_MONTHS)
+  paymentReminders            Boolean             @default(true)
+  overdueReminders            Boolean             @default(true)
+  // Pending product decision. 0 disables repeats after the first overdue alert.
+  overdueReminderIntervalDays Int                 @default(1)
+  monthlyRecapNotifications   Boolean             @default(true)
+  notificationPrivacy         NotificationPrivacy @default(HIDE_AMOUNTS)
+  createdAt                   DateTime            @default(now()) @db.Timestamptz(3)
+  updatedAt                   DateTime            @updatedAt @db.Timestamptz(3)
+}
+
+// ---------------------------------------------------------------------------
+// Financial reference data
+// ---------------------------------------------------------------------------
+
+model FinancialAccount {
+  id              String               @id @default(cuid())
+  userId          String
+  user            User                 @relation(fields: [userId], references: [id], onDelete: Restrict)
+  name            String               @db.VarChar(100)
+  type            FinancialAccountType
+  institutionName String?              @db.VarChar(100)
+  lastFourDigits  String?              @db.Char(4) // never a full card or account number
+  currency        String               @default("INR") @db.Char(3)
+  archivedAt      DateTime?            @db.Timestamptz(3)
+  createdAt       DateTime             @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime             @updatedAt @db.Timestamptz(3)
+
+  transactions      Transaction[]
+  recurringPayments RecurringPayment[]
+  occurrences       PaymentOccurrence[]
+  summaries         MonthlyFinancialSummary[]
+
+  // Composite target for ownership-aware foreign keys. Its userId prefix also
+  // serves the per-user account list.
+  @@unique([userId, id])
+}
+
+model Category {
+  id               String            @id @default(cuid())
+  userId           String
+  user             User              @relation(fields: [userId], references: [id], onDelete: Restrict)
+  name             String            @db.VarChar(100)
+  direction        CategoryDirection
+  color               String?           @db.VarChar(7)
+  icon                String?           @db.VarChar(50)
+  requiresFundName    Boolean           @default(false)
+  excludeFromCashFlow Boolean           @default(false)
+  archivedAt          DateTime?         @db.Timestamptz(3)
+  createdAt        DateTime          @default(now()) @db.Timestamptz(3)
+  updatedAt        DateTime          @updatedAt @db.Timestamptz(3)
+
+  subcategories     Subcategory[]
+  transactions      Transaction[]
+  recurringPayments RecurringPayment[]
+  occurrences       PaymentOccurrence[]
+  summaries         MonthlyFinancialSummary[]
+  // Case-insensitive name uniqueness: SQL index category_user_name_ci.
+
+  @@unique([userId, id])
+}
+
+model Subcategory {
+  id         String    @id @default(cuid())
+  userId     String
+  user       User      @relation(fields: [userId], references: [id], onDelete: Restrict)
+  categoryId String
+  category   Category  @relation(fields: [userId, categoryId], references: [userId, id], onDelete: Restrict, onUpdate: Restrict)
+  name       String    @db.VarChar(100)
+  archivedAt DateTime? @db.Timestamptz(3)
+  createdAt  DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt  DateTime  @updatedAt @db.Timestamptz(3)
+
+  transactions      Transaction[]
+  recurringPayments RecurringPayment[]
+  occurrences       PaymentOccurrence[]
+  summaries         MonthlyFinancialSummary[]
+  // Case-insensitive name uniqueness per category: SQL index subcategory_category_name_ci.
+
+  // Target for (userId, categoryId, subcategoryId) foreign keys. It ensures a
+  // referenced subcategory belongs to the referenced category and owner.
+  @@unique([userId, categoryId, id])
+}
+
+// ---------------------------------------------------------------------------
+// Ledger
+// ---------------------------------------------------------------------------
+
+model Transaction {
+  id                  String             @id @default(cuid())
+  userId              String
+  user                User               @relation(fields: [userId], references: [id], onDelete: Restrict)
+  accountId           String
+  account             FinancialAccount   @relation(fields: [userId, accountId], references: [userId, id], onDelete: Restrict, onUpdate: Restrict)
+  categoryId          String
+  category            Category           @relation(fields: [userId, categoryId], references: [userId, id], onDelete: Restrict, onUpdate: Restrict)
+  subcategoryId       String
+  subcategory         Subcategory        @relation(fields: [userId, categoryId, subcategoryId], references: [userId, categoryId, id], onDelete: Restrict, onUpdate: Restrict)
+  // At most one live (non-voided) transaction per occurrence: SQL partial
+  // unique index transaction_live_occurrence. Voided links stay for audit.
+  paymentOccurrenceId String?
+  paymentOccurrence   PaymentOccurrence? @relation(fields: [userId, paymentOccurrenceId], references: [userId, id], onDelete: Restrict, onUpdate: Restrict)
+  type                TransactionType
+  source              TransactionSource  @default(MANUAL)
+  amount              Decimal            @db.Decimal(14, 2)
+  description         String?            @db.VarChar(500)
+  fundName            String?            @db.VarChar(150)
+  transactionDate     DateTime           @db.Timestamptz(3)
+  voidedAt            DateTime?          @db.Timestamptz(3)
+  voidReason          String?            @db.VarChar(300)
+  // Optimistic concurrency. A trigger requires each update to increment it by one.
+  version             Int                @default(1)
+  createdAt           DateTime           @default(now()) @db.Timestamptz(3)
+  updatedAt           DateTime           @updatedAt @db.Timestamptz(3)
+
+  audits TransactionAudit[]
+  // Live-row timeline, account and category indexes are partial SQL indexes.
+
+  // Ownership FK target for audits. Its userId prefix also serves voided-row
+  // queries and user-scoped maintenance.
+  @@unique([userId, id])
+}
+
+model RecurringPayment {
+  id                 String                 @id @default(cuid())
+  userId             String
+  user               User                   @relation(fields: [userId], references: [id], onDelete: Restrict)
+  accountId          String
+  account            FinancialAccount       @relation(fields: [userId, accountId], references: [userId, id], onDelete: Restrict, onUpdate: Restrict)
+  categoryId         String
+  category           Category               @relation(fields: [userId, categoryId], references: [userId, id], onDelete: Restrict, onUpdate: Restrict)
+  subcategoryId      String
+  subcategory        Subcategory            @relation(fields: [userId, categoryId, subcategoryId], references: [userId, categoryId, id], onDelete: Restrict, onUpdate: Restrict)
+  name               String                 @db.VarChar(100)
+  amount             Decimal                @db.Decimal(14, 2)
+  frequency          RecurrenceFrequency
+  status             RecurringPaymentStatus @default(ACTIVE)
+  // Calendar dates in the owner's timezone.
+  startDate          DateTime               @db.Date
+  endDate            DateTime?              @db.Date
+  // Original day for month-end clamping: Jan 31 gives Feb 28/29, then Mar 31.
+  // Reset only when the user changes the schedule's cadence or day.
+  recurrenceAnchor   DateTime               @db.Date
+  // First due date not yet materialised as an occurrence. NULL when no more are due.
+  nextOccurrenceDate DateTime?              @db.Date
+  fundName           String?                @db.VarChar(150)
+  // Local wall-clock reminder time. Delivery precision depends on the cron plan.
+  reminderTime       DateTime               @default(dbgenerated("'09:00:00'::time without time zone")) @db.Time(0)
+  reminderLeadDays   Int                    @default(0)
+  pausedAt           DateTime?              @db.Timestamptz(3)
+  cancelledAt        DateTime?              @db.Timestamptz(3)
+  version            Int                    @default(1)
+  createdAt          DateTime               @default(now()) @db.Timestamptz(3)
+  updatedAt          DateTime               @updatedAt @db.Timestamptz(3)
+
+  occurrences PaymentOccurrence[]
+  // Global generation scan: SQL partial index recurring_active_next (ACTIVE only).
+
+  @@unique([userId, id])
+}
+
+model PaymentOccurrence {
+  id                 String                  @id @default(cuid())
+  userId             String
+  user               User                    @relation(fields: [userId], references: [id], onDelete: Restrict)
+  recurringPaymentId String
+  recurringPayment   RecurringPayment        @relation(fields: [userId, recurringPaymentId], references: [userId, id], onDelete: Restrict, onUpdate: Restrict)
+  // Snapshot of the schedule when this occurrence was generated. Later schedule
+  // edits must not rewrite history.
+  accountId          String
+  account            FinancialAccount        @relation(fields: [userId, accountId], references: [userId, id], onDelete: Restrict, onUpdate: Restrict)
+  categoryId         String
+  category           Category                @relation(fields: [userId, categoryId], references: [userId, id], onDelete: Restrict, onUpdate: Restrict)
+  subcategoryId      String
+  subcategory        Subcategory             @relation(fields: [userId, categoryId, subcategoryId], references: [userId, categoryId, id], onDelete: Restrict, onUpdate: Restrict)
+  paymentName        String                  @db.VarChar(100)
+  fundName           String?                 @db.VarChar(150)
+  expectedAmount     Decimal                 @db.Decimal(14, 2)
+  dueDate            DateTime                @db.Date
+  status             PaymentOccurrenceStatus @default(PENDING)
+  resolvedAt         DateTime?               @db.Timestamptz(3)
+  createdAt          DateTime                @default(now()) @db.Timestamptz(3)
+  updatedAt          DateTime                @updatedAt @db.Timestamptz(3)
+
+  // 1:N in Prisma because voided confirmations stay linked. The database
+  // allows only one live transaction per occurrence (partial unique index).
+  transactions     Transaction[]
+  notificationJobs NotificationJob[]
+  // Pending lists: SQL partial indexes occurrence_user_pending and occurrence_pending_due.
+
+  @@unique([userId, id])
+  // One occurrence per schedule per due date. Generation is idempotent.
+  @@unique([recurringPaymentId, dueDate])
+}
+
+// ---------------------------------------------------------------------------
+// Analytics
+// ---------------------------------------------------------------------------
+
+// Grain: user + local calendar month + account + category + subcategory + type.
+// Maintained only by the transaction_summary trigger. Rows with a zero count
+// are deleted, so every stored row has a positive count and total.
+model MonthlyFinancialSummary {
+  userId           String
+  user             User             @relation(fields: [userId], references: [id], onDelete: Restrict)
+  monthStart       DateTime         @db.Date
+  accountId        String
+  account          FinancialAccount @relation(fields: [userId, accountId], references: [userId, id], onDelete: Restrict, onUpdate: Restrict)
+  categoryId       String
+  category         Category         @relation(fields: [userId, categoryId], references: [userId, id], onDelete: Restrict, onUpdate: Restrict)
+  subcategoryId    String
+  subcategory      Subcategory      @relation(fields: [userId, categoryId, subcategoryId], references: [userId, categoryId, id], onDelete: Restrict, onUpdate: Restrict)
+  type             TransactionType
+  totalAmount      Decimal          @db.Decimal(18, 2)
+  transactionCount Int
+  updatedAt        DateTime         @default(now()) @updatedAt @db.Timestamptz(3)
+
+  // The natural key is the primary key, so no surrogate ID index is needed.
+  // Ordering (userId, monthStart, type, ...) lets the PK index serve both
+  // full-month scans and direction-specific (DEBIT/CREDIT) analytics without a
+  // separate (userId, monthStart, type) index.
+  @@id([userId, monthStart, type, categoryId, subcategoryId, accountId])
+  @@index([userId, categoryId, monthStart])
+  @@index([userId, subcategoryId, monthStart])
+  @@index([userId, accountId, monthStart])
+}
+
+model MonthlyRecap {
+  id          String    @id @default(cuid())
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Restrict)
+  monthStart  DateTime  @db.Date
+  // Versioned JSON. Money is stored as decimal strings, never JSON numbers.
+  snapshot    Json
+  revision    Int       @default(1)
+  generatedAt DateTime  @default(now()) @db.Timestamptz(3)
+  revisedAt   DateTime? @db.Timestamptz(3)
+  viewedAt    DateTime? @db.Timestamptz(3)
+
+  notificationJobs NotificationJob[]
+
+  @@unique([userId, id])
+  @@unique([userId, monthStart])
+}
+
+// ---------------------------------------------------------------------------
+// Notifications
+// ---------------------------------------------------------------------------
+
+model PushSubscription {
+  id           String    @id @default(cuid())
+  userId       String
+  user         User      @relation(fields: [userId], references: [id], onDelete: Restrict)
+  endpoint     String
+  // SHA-256 hex of endpoint. A fixed-width unique key instead of an unbounded URL.
+  endpointHash String    @unique @db.Char(64)
+  p256dh       String    @db.VarChar(255)
+  auth         String    @db.VarChar(255)
+  userAgent    String?   @db.VarChar(500)
+  failureCount Int       @default(0)
+  lastUsedAt   DateTime? @db.Timestamptz(3)
+  revokedAt    DateTime? @db.Timestamptz(3)
+  createdAt    DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime  @updatedAt @db.Timestamptz(3)
+
+  notificationJobs NotificationJob[]
+
+  @@unique([userId, id])
+}
+
+// One logical notification per event per device. Attempts record each send.
+model NotificationJob {
+  id                  String                @id @default(cuid())
+  userId              String
+  user                User                  @relation(fields: [userId], references: [id], onDelete: Restrict)
+  pushSubscriptionId  String
+  pushSubscription    PushSubscription      @relation(fields: [userId, pushSubscriptionId], references: [userId, id], onDelete: Restrict, onUpdate: Restrict)
+  paymentOccurrenceId String?
+  paymentOccurrence   PaymentOccurrence?    @relation(fields: [userId, paymentOccurrenceId], references: [userId, id], onDelete: Restrict, onUpdate: Restrict)
+  monthlyRecapId      String?
+  monthlyRecap        MonthlyRecap?         @relation(fields: [userId, monthlyRecapId], references: [userId, id], onDelete: Restrict, onUpdate: Restrict)
+  type                NotificationType
+  status              NotificationJobStatus @default(PENDING)
+  // Deterministic, for example PAYMENT_DUE:<occurrenceId>:<subscriptionId> or
+  // PAYMENT_OVERDUE:<occurrenceId>:<subscriptionId>:<localDate>.
+  idempotencyKey      String                @unique @db.VarChar(200)
+  scheduledAt         DateTime              @db.Timestamptz(3)
+  nextAttemptAt       DateTime              @db.Timestamptz(3)
+  attemptCount        Int                   @default(0)
+  maxAttempts         Int                   @default(5)
+  claimedAt           DateTime?             @db.Timestamptz(3)
+  leaseExpiresAt      DateTime?             @db.Timestamptz(3)
+  acceptedAt          DateTime?             @db.Timestamptz(3)
+  lastErrorCode       String?               @db.VarChar(100)
+  createdAt           DateTime              @default(now()) @db.Timestamptz(3)
+  updatedAt           DateTime              @updatedAt @db.Timestamptz(3)
+
+  attempts NotificationAttempt[]
+  // Ready queue, expired leases and cancellation lookups are partial SQL indexes.
+
+  @@index([userId, createdAt])
+}
+
+model NotificationAttempt {
+  id                 String                     @id @default(cuid())
+  notificationJobId  String
+  // Cascade: attempts are delivery telemetry, removed with their job by retention.
+  notificationJob    NotificationJob            @relation(fields: [notificationJobId], references: [id], onDelete: Cascade)
+  attemptNumber      Int
+  attemptedAt        DateTime                   @default(now()) @db.Timestamptz(3)
+  outcome            NotificationAttemptOutcome
+  providerStatusCode Int?
+  errorCode          String?                    @db.VarChar(100)
+  errorMessage       String?                    @db.VarChar(500)
+
+  @@unique([notificationJobId, attemptNumber])
+}
+
+// ---------------------------------------------------------------------------
+// Audit and idempotency
+// ---------------------------------------------------------------------------
+
+// Written only by the transaction_audit trigger. A trigger blocks updates and
+// deletes, except the explicit per-user purge path.
+model TransactionAudit {
+  id                 String                 @id @default(cuid())
+  userId             String
+  user               User                   @relation(fields: [userId], references: [id], onDelete: Restrict)
+  transactionId      String
+  transaction        Transaction            @relation(fields: [userId, transactionId], references: [userId, id], onDelete: Restrict, onUpdate: Restrict)
+  action             TransactionAuditAction
+  transactionVersion Int
+  beforeData         Json?
+  afterData          Json
+  createdAt          DateTime               @default(now()) @db.Timestamptz(3)
+
+  @@unique([transactionId, transactionVersion])
+  @@index([userId, createdAt])
+}
+
+model IdempotencyRecord {
+  id              String            @id @default(cuid())
+  userId          String
+  // Cascade: replay records are operational data, not financial history.
+  user            User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  operation       String            @db.VarChar(64)
+  idempotencyKey  String            @db.VarChar(128)
+  requestHash     String            @db.Char(64)
+  status          IdempotencyStatus @default(PROCESSING)
+  resultReference String?           @db.VarChar(64)
+  response        Json?
+  createdAt       DateTime          @default(now()) @db.Timestamptz(3)
+  completedAt     DateTime?         @db.Timestamptz(3)
+  expiresAt       DateTime          @db.Timestamptz(3)
+
+  @@unique([userId, operation, idempotencyKey])
+  @@index([expiresAt])
+}
