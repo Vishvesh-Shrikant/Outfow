@@ -2,16 +2,18 @@ name: Outflow Hourly Reminder & Recap Cron
 
 on:
   schedule:
-    # Runs every hour at minute 0 (UTC)
+    # Every hour at minute 48 (UTC), staggered from cron-job.org at minute 18
     - cron: "18 * * * *"
   workflow_dispatch:
 
 jobs:
   trigger-cron:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Call Outflow /api/cron
         run: |
-          curl --fail --silent --show-error \
+          curl --fail --show-error --retry 2 --retry-delay 5 \
+            -w "\nHTTP %{http_code}\n" \
             -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" \
             "${{ secrets.APP_URL }}/api/cron"
