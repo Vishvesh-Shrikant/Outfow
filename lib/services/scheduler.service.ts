@@ -1,5 +1,6 @@
 import { db } from "../db"
-import { addDaysStr, fromDbDate, localDateTimeToUtc, localMonthKey, localToday, shiftMonth, toDbDate } from "../timezone"
+import { addDaysStr, fromDbDate, localDateStartUtc, localDateTimeToUtc, localMonthKey, localToday, monthStartStr, shiftMonth, toDbDate } from "../timezone"
+import { computeBillingCycleDates, generateCreditCardStatement } from "./credit-cards.service"
 import { processReadyNotificationBatch } from "./notifications.service"
 import { ensureOrSyncMonthlyRecap } from "./recaps.service"
 import { formatReminderTime, materializeScheduleOccurrencesTx } from "./recurring.service"
@@ -167,10 +168,118 @@ export async function runScheduledBatchProcessing(opts?: { batchLimit?: number }
     }
   }
 
-  // 4. Dispatch ready notification queue
+  // 4. V2: Credit card statements & reminders
+  let statementsGenerated = 0
+  for (const user of users) {
+    const todayStr = localToday(user.timezone, now)
+    const curMonth = todayStr.slice(0, 7)
+    const [curYear, curMonthNum] = curMonth.split("-").map(Number)
+
+    // 4a. Materialize credit card statements if statementDay has passed
+    const ccProfiles = await db.creditCardProfile.findMany({
+      where: { userId: user.id, account: { archivedAt: null } },
+    })
+    for (const prof of ccProfiles) {
+      const cycle = computeBillingCycleDates({
+        year: curYear,
+        month: curMonthNum,
+        statementDay: prof.statementDay,
+        dueDay: prof.dueDay,
+        dueDaysAfterStatement: prof.dueDaysAfterStatement,
+      })
+      if (cycle.statementDateStr <= todayStr) {
+        const res = await generateCreditCardStatement({
+          userId: user.id,
+          profileId: prof.id,
+          year: curYear,
+          month: curMonthNum,
+          timezone: user.timezone,
+        })
+        if (res.response.created) statementsGenerated++
+      }
+    }
+
+    if (user.pushSubscriptions.length > 0) {
+      // 4c. Credit card due & overdue reminders
+      const unpaidStmts = await db.creditCardStatement.findMany({
+        where: {
+          userId: user.id,
+          status: { in: ["UNPAID", "PARTIALLY_PAID"] },
+          creditCardProfile: { remindersEnabled: true },
+        },
+        include: { creditCardProfile: true },
+      })
+      for (const stmt of unpaidStmts) {
+        const dueStr = fromDbDate(stmt.dueDate)
+        const triggerStr = addDaysStr(dueStr, -stmt.creditCardProfile.reminderLeadDays)
+        if (todayStr >= triggerStr && todayStr <= dueStr) {
+          const res = await db.notificationJob.createMany({
+            data: user.pushSubscriptions.map(sub => ({
+              userId: user.id,
+              pushSubscriptionId: sub.id,
+              creditCardStatementId: stmt.id,
+              type: "CREDIT_CARD_PAYMENT_DUE" as const,
+              status: "PENDING" as const,
+              idempotencyKey: `CC_DUE:${stmt.id}:${sub.id}`,
+              scheduledAt: now,
+              nextAttemptAt: now,
+            })),
+            skipDuplicates: true,
+          })
+          jobsEnqueued += res.count
+        } else if (dueStr < todayStr) {
+          const res = await db.notificationJob.createMany({
+            data: user.pushSubscriptions.map(sub => ({
+              userId: user.id,
+              pushSubscriptionId: sub.id,
+              creditCardStatementId: stmt.id,
+              type: "CREDIT_CARD_PAYMENT_OVERDUE" as const,
+              status: "PENDING" as const,
+              idempotencyKey: `CC_OVERDUE:${stmt.id}:${sub.id}:${todayStr}`,
+              scheduledAt: now,
+              nextAttemptAt: now,
+            })),
+            skipDuplicates: true,
+          })
+          jobsEnqueued += res.count
+        }
+      }
+
+      // 4e. Permanent 1st-of-month Savings Account Opening Balance & Reconciliation Reminder
+      const monthStartUtc = localDateStartUtc(monthStartStr(curMonth), user.timezone)
+      const savingsAccounts = await db.financialAccount.findMany({
+        where: { userId: user.id, type: "SAVINGS", archivedAt: null },
+        select: { id: true, lastReconciledAt: true, openingBalanceDate: true },
+      })
+      for (const sav of savingsAccounts) {
+        const reconciledThisMonth =
+          sav.lastReconciledAt !== null && sav.lastReconciledAt >= monthStartUtc
+        const openingUpdatedThisMonth =
+          sav.openingBalanceDate !== null && sav.openingBalanceDate >= monthStartUtc
+        if (!reconciledThisMonth || !openingUpdatedThisMonth) {
+          const res = await db.notificationJob.createMany({
+            data: user.pushSubscriptions.map(sub => ({
+              userId: user.id,
+              pushSubscriptionId: sub.id,
+              financialAccountId: sav.id,
+              type: "SAVINGS_RECONCILIATION_DUE" as const,
+              status: "PENDING" as const,
+              idempotencyKey: `SAVINGS_RECONCILE:${sav.id}:${sub.id}:${curMonth}`,
+              scheduledAt: monthStartUtc,
+              nextAttemptAt: now,
+            })),
+            skipDuplicates: true,
+          })
+          jobsEnqueued += res.count
+        }
+      }
+    }
+  }
+
+  // 5. Dispatch ready notification queue
   const pushSummary = await processReadyNotificationBatch(limit)
 
-  // 5. Clean up expired idempotency records opportunistically
+  // 6. Clean up expired idempotency records opportunistically
   const expiredIdempotency = await db.idempotencyRecord.deleteMany({
     where: { expiresAt: { lt: now } },
   })
@@ -179,6 +288,7 @@ export async function runScheduledBatchProcessing(opts?: { batchLimit?: number }
     timestamp: now.toISOString(),
     occurrencesMaterialized,
     recapsCheckedOrGenerated: recapsGenerated,
+    statementsGenerated,
     jobsEnqueued,
     expiredIdempotencyCleaned: expiredIdempotency.count,
     pushSummary,

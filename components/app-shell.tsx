@@ -2,6 +2,7 @@ import Link from "next/link"
 import {
   BarChart3,
   CalendarClock,
+  CreditCard,
   FolderKanban,
   Landmark,
   LayoutDashboard,
@@ -18,12 +19,13 @@ import { Button } from "@/components/ui/primitives"
 const NAV_ITEMS = [
   { href: "/", label: "Dashboard", icon: LayoutDashboard },
   { href: "/transactions", label: "Transactions", icon: ReceiptText },
-  { href: "/recurring", label: "Recurring & Reminders", icon: CalendarClock },
-  { href: "/investments", label: "Investments & SIPs", icon: TrendingUp },
+  { href: "/accounts", label: "Accounts", icon: Landmark },
+  { href: "/credit-cards", label: "Credit Cards", icon: CreditCard },
+  { href: "/recurring", label: "Recurring", icon: CalendarClock },
+  { href: "/investments", label: "Investments", icon: TrendingUp },
   { href: "/analytics", label: "Analytics", icon: PieChart },
   { href: "/recaps", label: "Recap", icon: Sparkles },
   { href: "/categories", label: "Categories", icon: FolderKanban },
-  { href: "/accounts", label: "Accounts", icon: Landmark },
   { href: "/settings", label: "Settings", icon: Settings },
 ]
 
@@ -31,7 +33,7 @@ export function AppShell({
   children,
   userName,
   timezone,
-  initialTheme = "SYSTEM",
+  initialTheme = "LIGHT",
   syncedAtIso,
   logoutAction,
 }: {

@@ -39,7 +39,7 @@ export function OfflineBanner() {
 }
 
 export function ThemeToggleButton({
-  initialTheme = "SYSTEM",
+  initialTheme = "LIGHT",
 }: {
   initialTheme?: "SYSTEM" | "LIGHT" | "DARK"
 }) {

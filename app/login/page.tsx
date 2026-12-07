@@ -2,9 +2,9 @@ import { AuthError } from "next-auth"
 import { redirect } from "next/navigation"
 import { Prisma } from "@prisma/client"
 import { ArrowDownRight, ShieldCheck } from "lucide-react"
-import { auth, credentials, signIn } from "@/auth"
+import { credentials, signIn } from "@/auth"
 import { Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/primitives"
-import { registerUser } from "@/lib/services/auth.service"
+import { getAuthenticatedContext, registerUser } from "@/lib/services/auth.service"
 
 async function authenticateAction(formData: FormData) {
   "use server"
@@ -46,7 +46,7 @@ export default async function LoginPage({
 }: {
   searchParams: Promise<{ error?: string; deleted?: string }>
 }) {
-  if ((await auth())?.user?.id) redirect("/")
+  if (await getAuthenticatedContext()) redirect("/")
   const { error, deleted } = await searchParams
 
   return (

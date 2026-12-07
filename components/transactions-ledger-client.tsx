@@ -2,8 +2,8 @@
 
 import Link from "next/link"
 import { useCallback, useEffect, useState } from "react"
-import { ArrowDownLeft, ArrowUpRight, Ban, Edit3, Eye, Filter } from "lucide-react"
-import { voidTransaction } from "@/app/actions"
+import { ArrowDownLeft, ArrowLeftRight, ArrowUpRight, Ban, Edit3, Eye, Filter } from "lucide-react"
+import { voidTransaction, voidTransferAction } from "@/app/actions"
 import { IdempotencyInput } from "@/components/idempotency-input"
 import { OutflowLoader } from "@/components/outflow-loader"
 import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/primitives"
@@ -28,7 +28,8 @@ export interface LedgerRowDto {
   id: string
   version: number
   type: "DEBIT" | "CREDIT"
-  source: "MANUAL" | "RECURRING_PAYMENT"
+  source: "MANUAL" | "RECURRING_PAYMENT" | "TRANSFER" | "RECONCILIATION_ADJUSTMENT"
+  classification: string
   amount: string
   description: string | null
   fundName: string | null
@@ -37,6 +38,8 @@ export interface LedgerRowDto {
   account: { id: string; name: string }
   category: { id: string; name: string; color: string | null; excludeFromCashFlow: boolean }
   subcategory: { id: string; name: string }
+  transferId: string | null
+  transferPeerAccountName: string | null
 }
 
 const EMPTY_FILTERS: LedgerFilterState = {
@@ -281,6 +284,8 @@ export function TransactionsLedgerClient({
                   <option value="">All sources</option>
                   <option value="MANUAL">Manual entry</option>
                   <option value="RECURRING_PAYMENT">Recurring confirmation</option>
+                  <option value="TRANSFER">Internal transfer / repayment</option>
+                  <option value="RECONCILIATION_ADJUSTMENT">Balance adjustment</option>
                 </select>
               </label>
               <label className="field">
@@ -359,6 +364,7 @@ export function TransactionsLedgerClient({
                 <tbody className="divide-y divide-[var(--border)]">
                   {items.map(row => {
                     const isVoided = Boolean(row.voidedAt)
+                    const isTransfer = row.source === "TRANSFER" && Boolean(row.transferId)
                     return (
                       <tr key={row.id} className={isVoided ? "opacity-55" : ""}>
                         <td className="py-3 pr-3 whitespace-nowrap tabular-nums text-xs">
@@ -366,17 +372,34 @@ export function TransactionsLedgerClient({
                         </td>
                         <td className="py-3 px-3">
                           <div className="flex items-center gap-2 flex-wrap">
+                            {isTransfer && (
+                              <ArrowLeftRight className="h-3.5 w-3.5 text-[var(--primary)] shrink-0" aria-hidden="true" />
+                            )}
                             <span className={isVoided ? "line-through font-medium" : "font-medium"}>
                               {row.description || row.fundName || row.subcategory.name}
                             </span>
                             {row.source === "RECURRING_PAYMENT" && (
                               <Badge tone="primary">Recurring</Badge>
                             )}
-                            {row.category.excludeFromCashFlow && (
+                            {row.classification === "CREDIT_CARD_REPAYMENT" && (
+                              <Badge tone="delta">Card Repayment</Badge>
+                            )}
+                            {row.classification === "INTERNAL_TRANSFER" && (
                               <Badge tone="delta">Transfer</Badge>
+                            )}
+                            {row.classification === "BALANCE_ADJUSTMENT" && (
+                              <Badge tone="neutral">Adjustment</Badge>
+                            )}
+                            {row.classification === "EXPENSE_REFUND" && (
+                              <Badge tone="credit">Refund</Badge>
                             )}
                             {isVoided && <Badge tone="neutral">Voided</Badge>}
                           </div>
+                          {row.transferPeerAccountName && (
+                            <span className="text-xs text-[var(--muted)] block">
+                              {row.type === "DEBIT" ? `To: ${row.transferPeerAccountName}` : `From: ${row.transferPeerAccountName}`}
+                            </span>
+                          )}
                           {row.fundName && row.description && (
                             <span className="text-xs text-[var(--muted)] block">
                               Fund: {row.fundName}
@@ -429,7 +452,45 @@ export function TransactionsLedgerClient({
                               Audit
                             </Link>
 
-                            {!isVoided && (
+                            {!isVoided && isTransfer && row.transferId && (
+                              <>
+                                <Link
+                                  href={`/transactions?editTransfer=${row.transferId}`}
+                                  className="text-xs text-[var(--primary)] hover:underline inline-flex items-center gap-1"
+                                >
+                                  <Edit3 className="h-3.5 w-3.5" />
+                                  Edit Transfer
+                                </Link>
+                                <details className="relative inline-block text-left">
+                                  <summary className="text-xs text-[var(--debit)] cursor-pointer inline-flex items-center gap-1 list-none">
+                                    <Ban className="h-3.5 w-3.5" />
+                                    Void Transfer
+                                  </summary>
+                                  <form
+                                    action={voidTransferAction}
+                                    className="mt-2 rounded-lg border border-[var(--border)] bg-[var(--surface-elevated)] p-3 space-y-2 w-64 shadow-lg"
+                                  >
+                                    <IdempotencyInput />
+                                    <input type="hidden" name="id" value={row.transferId} />
+                                    <label className="field text-left">
+                                      Void reason (voids both legs)
+                                      <input
+                                        name="reason"
+                                        required
+                                        maxLength={300}
+                                        placeholder="Duplicate or wrong transfer"
+                                        className="h-8 text-xs"
+                                      />
+                                    </label>
+                                    <Button type="submit" variant="destructive" size="sm" className="w-full">
+                                      Confirm Void Transfer
+                                    </Button>
+                                  </form>
+                                </details>
+                              </>
+                            )}
+
+                            {!isVoided && !isTransfer && row.source !== "RECONCILIATION_ADJUSTMENT" && (
                               <>
                                 <Link
                                   href={`/transactions?edit=${row.id}`}

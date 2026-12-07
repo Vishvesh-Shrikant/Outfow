@@ -23,6 +23,19 @@ const SAVED_MESSAGES: Record<string, string> = {
   "session-revoked": "Session revoked.",
   "sessions-revoked": "All other sessions revoked.",
   "device-revoked": "Push device removed.",
+  "transfer-created": "Internal transfer recorded.",
+  "transfer-updated": "Transfer updated.",
+  "transfer-voided": "Transfer voided across both accounts.",
+  "opening-balance-saved": "Opening balance updated and ledger balance recalculated.",
+  "balances-rebuilt": "Derived account balances verified and rebuilt.",
+  "reconciled": "Account balance reconciled.",
+  "reconciliation-pending": "Discrepancy saved as pending for review.",
+  "reconciliation-adjusted": "Balance adjustment recorded and account reconciled.",
+  "card-created": "Credit card account added.",
+  "card-updated": "Credit card configuration updated.",
+  "statement-generated": "Credit card statement generated.",
+  "statement-confirmed": "Statement amount confirmed.",
+  "repayment-recorded": "Credit card repayment recorded and allocated.",
 }
 
 export function StatusBanner({

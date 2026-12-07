@@ -27,6 +27,7 @@ enum FinancialAccountType {
   CASH
   WALLET
   INVESTMENT
+  CREDIT_CARD
 }
 
 enum TransactionType {
@@ -37,6 +38,18 @@ enum TransactionType {
 enum TransactionSource {
   MANUAL
   RECURRING_PAYMENT
+  TRANSFER
+  RECONCILIATION_ADJUSTMENT
+}
+
+enum TransactionClassification {
+  INCOME
+  EXPENSE
+  INTERNAL_TRANSFER
+  CREDIT_CARD_REPAYMENT
+  BALANCE_ADJUSTMENT
+  INVESTMENT_CONTRIBUTION
+  EXPENSE_REFUND
 }
 
 enum CategoryDirection {
@@ -71,6 +84,14 @@ enum NotificationType {
   PAYMENT_DUE
   PAYMENT_OVERDUE
   MONTHLY_RECAP
+  CREDIT_CARD_PAYMENT_DUE
+  CREDIT_CARD_PAYMENT_OVERDUE
+  BUDGET_THRESHOLD_REACHED
+  GOAL_CONTRIBUTION_DUE
+  GOAL_TARGET_APPROACHING
+  GOAL_COMPLETED
+  GOAL_UNDERFUNDED
+  SAVINGS_RECONCILIATION_DUE
 }
 
 enum NotificationJobStatus {
@@ -120,6 +141,46 @@ enum IdempotencyStatus {
   COMPLETED
 }
 
+enum ReconciliationStatus {
+  PENDING
+  RECONCILED
+  ADJUSTED
+  CANCELLED
+  NEEDS_REVIEW
+}
+
+enum CreditCardStatementStatus {
+  UNPAID
+  PARTIALLY_PAID
+  PAID
+}
+
+enum BudgetScope {
+  OVERALL
+  CATEGORY
+  SUBCATEGORY
+}
+
+enum BudgetStatus {
+  ACTIVE
+  ARCHIVED
+}
+
+enum FinancialGoalStatus {
+  ACTIVE
+  PAUSED
+  COMPLETED
+  CANCELLED
+  ARCHIVED
+}
+
+enum GoalContributionType {
+  ALLOCATION
+  WITHDRAWAL
+  SPENDING_RELEASE
+  CANCELLATION_RELEASE
+}
+
 // ---------------------------------------------------------------------------
 // Identity and Auth.js adapter models
 // ---------------------------------------------------------------------------
@@ -153,6 +214,17 @@ model User {
   notificationJobs   NotificationJob[]
   audits             TransactionAudit[]
   idempotencyRecords IdempotencyRecord[]
+  transfers          Transfer[]
+  accountBalanceAudits AccountBalanceAudit[]
+  reconciliations    AccountReconciliation[]
+  creditCardProfiles CreditCardProfile[]
+  creditCardStatements CreditCardStatement[]
+  creditCardStatementPayments CreditCardStatementPayment[]
+  budgets            Budget[]
+  budgetPeriods      BudgetPeriod[]
+  budgetNotifications BudgetNotification[]
+  financialGoals     FinancialGoal[]
+  goalContributions  GoalContribution[]
 }
 
 model Account {
@@ -195,7 +267,7 @@ model VerificationToken {
 model UserPreference {
   userId                      String              @id
   user                        User                @relation(fields: [userId], references: [id], onDelete: Cascade)
-  appearance                  Appearance          @default(SYSTEM)
+  appearance                  Appearance          @default(LIGHT)
   defaultDashboardPeriod      DashboardPeriod     @default(LAST_6_MONTHS)
   paymentReminders            Boolean             @default(true)
   overdueReminders            Boolean             @default(true)
@@ -212,22 +284,37 @@ model UserPreference {
 // ---------------------------------------------------------------------------
 
 model FinancialAccount {
-  id              String               @id @default(cuid())
-  userId          String
-  user            User                 @relation(fields: [userId], references: [id], onDelete: Restrict)
-  name            String               @db.VarChar(100)
-  type            FinancialAccountType
-  institutionName String?              @db.VarChar(100)
-  lastFourDigits  String?              @db.Char(4) // never a full card or account number
-  currency        String               @default("INR") @db.Char(3)
-  archivedAt      DateTime?            @db.Timestamptz(3)
-  createdAt       DateTime             @default(now()) @db.Timestamptz(3)
-  updatedAt       DateTime             @updatedAt @db.Timestamptz(3)
+  id                   String               @id @default(cuid())
+  userId               String
+  user                 User                 @relation(fields: [userId], references: [id], onDelete: Restrict)
+  name                 String               @db.VarChar(100)
+  type                 FinancialAccountType
+  institutionName      String?              @db.VarChar(100)
+  lastFourDigits       String?              @db.Char(4) // never a full card or account number
+  currency             String               @default("INR") @db.Char(3)
+  openingBalance       Decimal              @default(0) @db.Decimal(14, 2)
+  openingBalanceDate   DateTime?            @db.Timestamptz(3)
+  balanceInitializedAt DateTime?            @db.Timestamptz(3)
+  currentBalance       Decimal              @default(0) @db.Decimal(14, 2)
+  isLiquid             Boolean              @default(true)
+  lastReconciledAt     DateTime?            @db.Timestamptz(3)
+  version              Int                  @default(1)
+  archivedAt           DateTime?            @db.Timestamptz(3)
+  createdAt            DateTime             @default(now()) @db.Timestamptz(3)
+  updatedAt            DateTime             @updatedAt @db.Timestamptz(3)
 
-  transactions      Transaction[]
-  recurringPayments RecurringPayment[]
-  occurrences       PaymentOccurrence[]
-  summaries         MonthlyFinancialSummary[]
+  transactions         Transaction[]
+  recurringPayments    RecurringPayment[]
+  occurrences          PaymentOccurrence[]
+  summaries            MonthlyFinancialSummary[]
+  outgoingTransfers    Transfer[]                @relation("TransferSourceAccount")
+  incomingTransfers    Transfer[]                @relation("TransferDestinationAccount")
+  balanceAudits        AccountBalanceAudit[]
+  reconciliations      AccountReconciliation[]
+  creditCardProfile    CreditCardProfile?
+  financialGoals       FinancialGoal[]
+  goalContributions    GoalContribution[]
+  notificationJobs     NotificationJob[]
 
   // Composite target for ownership-aware foreign keys. Its userId prefix also
   // serves the per-user account list.
@@ -253,6 +340,7 @@ model Category {
   recurringPayments RecurringPayment[]
   occurrences       PaymentOccurrence[]
   summaries         MonthlyFinancialSummary[]
+  budgets           Budget[]
   // Case-insensitive name uniqueness: SQL index category_user_name_ci.
 
   @@unique([userId, id])
@@ -273,6 +361,7 @@ model Subcategory {
   recurringPayments RecurringPayment[]
   occurrences       PaymentOccurrence[]
   summaries         MonthlyFinancialSummary[]
+  budgets           Budget[]
   // Case-insensitive name uniqueness per category: SQL index subcategory_category_name_ci.
 
   // Target for (userId, categoryId, subcategoryId) foreign keys. It ensures a
@@ -299,19 +388,25 @@ model Transaction {
   paymentOccurrenceId String?
   paymentOccurrence   PaymentOccurrence? @relation(fields: [userId, paymentOccurrenceId], references: [userId, id], onDelete: Restrict, onUpdate: Restrict)
   type                TransactionType
-  source              TransactionSource  @default(MANUAL)
-  amount              Decimal            @db.Decimal(14, 2)
-  description         String?            @db.VarChar(500)
-  fundName            String?            @db.VarChar(150)
-  transactionDate     DateTime           @db.Timestamptz(3)
-  voidedAt            DateTime?          @db.Timestamptz(3)
-  voidReason          String?            @db.VarChar(300)
+  source              TransactionSource         @default(MANUAL)
+  classification      TransactionClassification @default(EXPENSE)
+  amount              Decimal                   @db.Decimal(14, 2)
+  description         String?                   @db.VarChar(500)
+  fundName            String?                   @db.VarChar(150)
+  transactionDate     DateTime                  @db.Timestamptz(3)
+  voidedAt            DateTime?                 @db.Timestamptz(3)
+  voidReason          String?                   @db.VarChar(300)
   // Optimistic concurrency. A trigger requires each update to increment it by one.
-  version             Int                @default(1)
-  createdAt           DateTime           @default(now()) @db.Timestamptz(3)
-  updatedAt           DateTime           @updatedAt @db.Timestamptz(3)
+  version             Int                       @default(1)
+  createdAt           DateTime                  @default(now()) @db.Timestamptz(3)
+  updatedAt           DateTime                  @updatedAt @db.Timestamptz(3)
 
-  audits TransactionAudit[]
+  audits                    TransactionAudit[]
+  debitTransfer             Transfer?                    @relation("TransferDebitTransaction")
+  creditTransfer            Transfer?                    @relation("TransferCreditTransaction")
+  reconciliationAdjustment  AccountReconciliation?       @relation("ReconciliationAdjustmentTransaction")
+  statementPayments         CreditCardStatementPayment[]
+  goalContributions         GoalContribution[]
   // Live-row timeline, account and category indexes are partial SQL indexes.
 
   // Ownership FK target for audits. Its userId prefix also serves voided-row
@@ -400,24 +495,22 @@ model PaymentOccurrence {
 // are deleted, so every stored row has a positive count and total.
 model MonthlyFinancialSummary {
   userId           String
-  user             User             @relation(fields: [userId], references: [id], onDelete: Restrict)
-  monthStart       DateTime         @db.Date
+  user             User                      @relation(fields: [userId], references: [id], onDelete: Restrict)
+  monthStart       DateTime                  @db.Date
   accountId        String
-  account          FinancialAccount @relation(fields: [userId, accountId], references: [userId, id], onDelete: Restrict, onUpdate: Restrict)
+  account          FinancialAccount          @relation(fields: [userId, accountId], references: [userId, id], onDelete: Restrict, onUpdate: Restrict)
   categoryId       String
-  category         Category         @relation(fields: [userId, categoryId], references: [userId, id], onDelete: Restrict, onUpdate: Restrict)
+  category         Category                  @relation(fields: [userId, categoryId], references: [userId, id], onDelete: Restrict, onUpdate: Restrict)
   subcategoryId    String
-  subcategory      Subcategory      @relation(fields: [userId, categoryId, subcategoryId], references: [userId, categoryId, id], onDelete: Restrict, onUpdate: Restrict)
+  subcategory      Subcategory               @relation(fields: [userId, categoryId, subcategoryId], references: [userId, categoryId, id], onDelete: Restrict, onUpdate: Restrict)
   type             TransactionType
-  totalAmount      Decimal          @db.Decimal(18, 2)
+  classification   TransactionClassification @default(EXPENSE)
+  totalAmount      Decimal                   @db.Decimal(18, 2)
   transactionCount Int
-  updatedAt        DateTime         @default(now()) @updatedAt @db.Timestamptz(3)
+  updatedAt        DateTime                  @default(now()) @updatedAt @db.Timestamptz(3)
 
   // The natural key is the primary key, so no surrogate ID index is needed.
-  // Ordering (userId, monthStart, type, ...) lets the PK index serve both
-  // full-month scans and direction-specific (DEBIT/CREDIT) analytics without a
-  // separate (userId, monthStart, type) index.
-  @@id([userId, monthStart, type, categoryId, subcategoryId, accountId])
+  @@id([userId, monthStart, classification, type, categoryId, subcategoryId, accountId])
   @@index([userId, categoryId, monthStart])
   @@index([userId, subcategoryId, monthStart])
   @@index([userId, accountId, monthStart])
@@ -473,10 +566,18 @@ model NotificationJob {
   user                User                  @relation(fields: [userId], references: [id], onDelete: Restrict)
   pushSubscriptionId  String
   pushSubscription    PushSubscription      @relation(fields: [userId, pushSubscriptionId], references: [userId, id], onDelete: Restrict, onUpdate: Restrict)
-  paymentOccurrenceId String?
-  paymentOccurrence   PaymentOccurrence?    @relation(fields: [userId, paymentOccurrenceId], references: [userId, id], onDelete: Restrict, onUpdate: Restrict)
-  monthlyRecapId      String?
-  monthlyRecap        MonthlyRecap?         @relation(fields: [userId, monthlyRecapId], references: [userId, id], onDelete: Restrict, onUpdate: Restrict)
+  paymentOccurrenceId   String?
+  paymentOccurrence     PaymentOccurrence?    @relation(fields: [userId, paymentOccurrenceId], references: [userId, id], onDelete: Restrict, onUpdate: Restrict)
+  monthlyRecapId        String?
+  monthlyRecap          MonthlyRecap?         @relation(fields: [userId, monthlyRecapId], references: [userId, id], onDelete: Restrict, onUpdate: Restrict)
+  creditCardStatementId String?
+  creditCardStatement   CreditCardStatement?  @relation(fields: [userId, creditCardStatementId], references: [userId, id], onDelete: Restrict, onUpdate: Restrict)
+  budgetPeriodId        String?
+  budgetPeriod          BudgetPeriod?         @relation(fields: [userId, budgetPeriodId], references: [userId, id], onDelete: Restrict, onUpdate: Restrict)
+  financialGoalId       String?
+  financialGoal         FinancialGoal?        @relation(fields: [userId, financialGoalId], references: [userId, id], onDelete: Restrict, onUpdate: Restrict)
+  financialAccountId    String?
+  financialAccount      FinancialAccount?     @relation(fields: [userId, financialAccountId], references: [userId, id], onDelete: Restrict, onUpdate: Restrict)
   type                NotificationType
   status              NotificationJobStatus @default(PENDING)
   // Deterministic, for example PAYMENT_DUE:<occurrenceId>:<subscriptionId> or
@@ -553,4 +654,264 @@ model IdempotencyRecord {
 
   @@unique([userId, operation, idempotencyKey])
   @@index([expiresAt])
+}
+
+// ---------------------------------------------------------------------------
+// V2: Transfers, Balances, Reconciliation, Credit Cards, Budgets, Goals
+// ---------------------------------------------------------------------------
+
+model Transfer {
+  id                    String           @id @default(cuid())
+  userId                String
+  user                  User             @relation(fields: [userId], references: [id], onDelete: Restrict)
+  sourceAccountId       String
+  sourceAccount         FinancialAccount @relation("TransferSourceAccount", fields: [userId, sourceAccountId], references: [userId, id], onDelete: Restrict, onUpdate: Restrict)
+  destinationAccountId  String
+  destinationAccount    FinancialAccount @relation("TransferDestinationAccount", fields: [userId, destinationAccountId], references: [userId, id], onDelete: Restrict, onUpdate: Restrict)
+  debitTransactionId    String
+  debitTransaction      Transaction      @relation("TransferDebitTransaction", fields: [userId, debitTransactionId], references: [userId, id], onDelete: Restrict, onUpdate: Restrict)
+  creditTransactionId   String
+  creditTransaction     Transaction      @relation("TransferCreditTransaction", fields: [userId, creditTransactionId], references: [userId, id], onDelete: Restrict, onUpdate: Restrict)
+  amount                Decimal          @db.Decimal(14, 2)
+  transferDate          DateTime         @db.Timestamptz(3)
+  description           String?          @db.VarChar(500)
+  isCreditCardRepayment Boolean          @default(false)
+  version               Int              @default(1)
+  voidedAt              DateTime?        @db.Timestamptz(3)
+  voidReason            String?          @db.VarChar(300)
+  createdAt             DateTime         @default(now()) @db.Timestamptz(3)
+  updatedAt             DateTime         @updatedAt @db.Timestamptz(3)
+
+  goalContributions GoalContribution[]
+
+  @@unique([userId, id])
+  @@unique([userId, debitTransactionId])
+  @@unique([userId, creditTransactionId])
+  @@index([userId, transferDate, id])
+  @@index([userId, sourceAccountId, transferDate])
+  @@index([userId, destinationAccountId, transferDate])
+}
+
+model AccountBalanceAudit {
+  id                         String           @id @default(cuid())
+  userId                     String
+  user                       User             @relation(fields: [userId], references: [id], onDelete: Restrict)
+  accountId                  String
+  account                    FinancialAccount @relation(fields: [userId, accountId], references: [userId, id], onDelete: Restrict, onUpdate: Restrict)
+  previousOpeningBalance     Decimal?         @db.Decimal(14, 2)
+  newOpeningBalance          Decimal          @db.Decimal(14, 2)
+  previousOpeningBalanceDate DateTime?        @db.Timestamptz(3)
+  newOpeningBalanceDate      DateTime         @db.Timestamptz(3)
+  reason                     String?          @db.VarChar(300)
+  createdAt                  DateTime         @default(now()) @db.Timestamptz(3)
+
+  @@index([userId, accountId, createdAt])
+}
+
+model AccountReconciliation {
+  id                      String               @id @default(cuid())
+  userId                  String
+  user                    User                 @relation(fields: [userId], references: [id], onDelete: Restrict)
+  accountId               String
+  account                 FinancialAccount     @relation(fields: [userId, accountId], references: [userId, id], onDelete: Restrict, onUpdate: Restrict)
+  recordedBalance         Decimal              @db.Decimal(14, 2)
+  actualBalance           Decimal              @db.Decimal(14, 2)
+  difference              Decimal              @db.Decimal(14, 2)
+  reconciliationDate      DateTime             @db.Timestamptz(3)
+  status                  ReconciliationStatus @default(PENDING)
+  adjustmentTransactionId String?
+  adjustmentTransaction   Transaction?         @relation("ReconciliationAdjustmentTransaction", fields: [userId, adjustmentTransactionId], references: [userId, id], onDelete: Restrict, onUpdate: Restrict)
+  notes                   String?              @db.VarChar(500)
+  resolvedAt              DateTime?            @db.Timestamptz(3)
+  createdAt               DateTime             @default(now()) @db.Timestamptz(3)
+  updatedAt               DateTime             @updatedAt @db.Timestamptz(3)
+
+  @@unique([userId, id])
+  @@unique([userId, adjustmentTransactionId])
+  @@index([userId, accountId, reconciliationDate])
+  @@index([userId, status, reconciliationDate])
+}
+
+model CreditCardProfile {
+  id                    String           @id @default(cuid())
+  userId                String
+  user                  User             @relation(fields: [userId], references: [id], onDelete: Restrict)
+  accountId             String
+  account               FinancialAccount @relation(fields: [userId, accountId], references: [userId, id], onDelete: Restrict, onUpdate: Restrict)
+  creditLimit           Decimal          @db.Decimal(14, 2)
+  statementDay          Int
+  dueDay                Int?
+  dueDaysAfterStatement Int              @default(20)
+  reminderLeadDays      Int              @default(3)
+  remindersEnabled      Boolean          @default(true)
+  createdAt             DateTime         @default(now()) @db.Timestamptz(3)
+  updatedAt             DateTime         @updatedAt @db.Timestamptz(3)
+
+  statements CreditCardStatement[]
+
+  @@unique([userId, id])
+  @@unique([userId, accountId])
+}
+
+model CreditCardStatement {
+  id                  String                    @id @default(cuid())
+  userId              String
+  user                User                      @relation(fields: [userId], references: [id], onDelete: Restrict)
+  creditCardProfileId String
+  creditCardProfile   CreditCardProfile         @relation(fields: [userId, creditCardProfileId], references: [userId, id], onDelete: Restrict, onUpdate: Restrict)
+  cycleStartDate      DateTime                  @db.Date
+  cycleEndDate        DateTime                  @db.Date
+  statementDate       DateTime                  @db.Date
+  dueDate             DateTime                  @db.Date
+  openingOutstanding  Decimal                   @db.Decimal(14, 2)
+  purchases           Decimal                   @default(0) @db.Decimal(14, 2)
+  fees                Decimal                   @default(0) @db.Decimal(14, 2)
+  interest            Decimal                   @default(0) @db.Decimal(14, 2)
+  refunds             Decimal                   @default(0) @db.Decimal(14, 2)
+  payments            Decimal                   @default(0) @db.Decimal(14, 2)
+  closingOutstanding  Decimal                   @db.Decimal(14, 2)
+  statementAmount     Decimal                   @db.Decimal(14, 2)
+  minimumAmountDue    Decimal?                  @db.Decimal(14, 2)
+  paidAmount          Decimal                   @default(0) @db.Decimal(14, 2)
+  status              CreditCardStatementStatus @default(UNPAID)
+  isConfirmed         Boolean                   @default(false)
+  confirmedAt         DateTime?                 @db.Timestamptz(3)
+  createdAt           DateTime                  @default(now()) @db.Timestamptz(3)
+  updatedAt           DateTime                  @updatedAt @db.Timestamptz(3)
+
+  paymentAllocations CreditCardStatementPayment[]
+  notificationJobs   NotificationJob[]
+
+  @@unique([userId, id])
+  @@unique([creditCardProfileId, cycleEndDate])
+  @@index([creditCardProfileId, statementDate])
+  @@index([userId, dueDate, status])
+}
+
+model CreditCardStatementPayment {
+  id                     String              @id @default(cuid())
+  userId                 String
+  user                   User                @relation(fields: [userId], references: [id], onDelete: Restrict)
+  statementId            String
+  statement              CreditCardStatement @relation(fields: [userId, statementId], references: [userId, id], onDelete: Restrict, onUpdate: Restrict)
+  repaymentTransactionId String
+  repaymentTransaction   Transaction         @relation(fields: [userId, repaymentTransactionId], references: [userId, id], onDelete: Restrict, onUpdate: Restrict)
+  amount                 Decimal             @db.Decimal(14, 2)
+  createdAt              DateTime            @default(now()) @db.Timestamptz(3)
+
+  @@unique([statementId, repaymentTransactionId])
+  @@index([statementId])
+  @@index([repaymentTransactionId])
+}
+
+model Budget {
+  id              String       @id @default(cuid())
+  userId          String
+  user            User         @relation(fields: [userId], references: [id], onDelete: Restrict)
+  scope           BudgetScope
+  categoryId      String?
+  category        Category?    @relation(fields: [userId, categoryId], references: [userId, id], onDelete: Restrict, onUpdate: Restrict)
+  subcategoryId   String?
+  subcategory     Subcategory? @relation(fields: [userId, categoryId, subcategoryId], references: [userId, categoryId, id], onDelete: Restrict, onUpdate: Restrict)
+  amount          Decimal      @db.Decimal(14, 2)
+  effectiveFrom   DateTime     @db.Date
+  effectiveUntil  DateTime?    @db.Date
+  status          BudgetStatus @default(ACTIVE)
+  alertThreshold1 Int          @default(75)
+  alertThreshold2 Int          @default(90)
+  alertThreshold3 Int          @default(100)
+  createdAt       DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime     @updatedAt @db.Timestamptz(3)
+
+  periods BudgetPeriod[]
+
+  @@unique([userId, id])
+  @@index([userId, status, scope])
+  @@index([userId, categoryId, subcategoryId])
+}
+
+model BudgetPeriod {
+  id              String   @id @default(cuid())
+  userId          String
+  user            User     @relation(fields: [userId], references: [id], onDelete: Restrict)
+  budgetId        String
+  budget          Budget   @relation(fields: [userId, budgetId], references: [userId, id], onDelete: Restrict, onUpdate: Restrict)
+  monthStart      DateTime @db.Date
+  effectiveAmount Decimal  @db.Decimal(14, 2)
+  isOverride      Boolean  @default(false)
+  createdAt       DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime @updatedAt @db.Timestamptz(3)
+
+  notifications    BudgetNotification[]
+  notificationJobs NotificationJob[]
+
+  @@unique([userId, id])
+  @@unique([budgetId, monthStart])
+  @@index([userId, monthStart])
+}
+
+model BudgetNotification {
+  id             String       @id @default(cuid())
+  userId         String
+  user           User         @relation(fields: [userId], references: [id], onDelete: Restrict)
+  budgetPeriodId String
+  budgetPeriod   BudgetPeriod @relation(fields: [userId, budgetPeriodId], references: [userId, id], onDelete: Restrict, onUpdate: Restrict)
+  threshold      Int
+  utilisationPct Decimal      @db.Decimal(6, 2)
+  notifiedAt     DateTime     @default(now()) @db.Timestamptz(3)
+
+  @@unique([budgetPeriodId, threshold])
+  @@index([userId, notifiedAt])
+}
+
+model FinancialGoal {
+  id                         String              @id @default(cuid())
+  userId                     String
+  user                       User                @relation(fields: [userId], references: [id], onDelete: Restrict)
+  fundingAccountId           String
+  fundingAccount             FinancialAccount    @relation(fields: [userId, fundingAccountId], references: [userId, id], onDelete: Restrict, onUpdate: Restrict)
+  name                       String              @db.VarChar(100)
+  description                String?             @db.VarChar(300)
+  targetAmount               Decimal             @db.Decimal(14, 2)
+  targetDate                 DateTime?           @db.Date
+  plannedMonthlyContribution Decimal             @default(0) @db.Decimal(14, 2)
+  allocatedAmount            Decimal             @default(0) @db.Decimal(14, 2)
+  status                     FinancialGoalStatus @default(ACTIVE)
+  icon                       String?             @db.VarChar(50)
+  color                      String?             @db.VarChar(7)
+  reminderEnabled            Boolean             @default(true)
+  reminderDay                Int                 @default(1)
+  completedAt                DateTime?           @db.Timestamptz(3)
+  archivedAt                 DateTime?           @db.Timestamptz(3)
+  createdAt                  DateTime            @default(now()) @db.Timestamptz(3)
+  updatedAt                  DateTime            @updatedAt @db.Timestamptz(3)
+
+  contributions    GoalContribution[]
+  notificationJobs NotificationJob[]
+
+  @@unique([userId, id])
+  @@index([userId, status])
+  @@index([userId, fundingAccountId])
+}
+
+model GoalContribution {
+  id                  String               @id @default(cuid())
+  userId              String
+  user                User                 @relation(fields: [userId], references: [id], onDelete: Restrict)
+  financialGoalId     String
+  financialGoal       FinancialGoal        @relation(fields: [userId, financialGoalId], references: [userId, id], onDelete: Restrict, onUpdate: Restrict)
+  accountId           String
+  account             FinancialAccount     @relation(fields: [userId, accountId], references: [userId, id], onDelete: Restrict, onUpdate: Restrict)
+  contributionType    GoalContributionType
+  amount              Decimal              @db.Decimal(14, 2)
+  effectiveDate       DateTime             @db.Date
+  linkedTransactionId String?
+  linkedTransaction   Transaction?         @relation(fields: [userId, linkedTransactionId], references: [userId, id], onDelete: Restrict, onUpdate: Restrict)
+  linkedTransferId    String?
+  linkedTransfer      Transfer?            @relation(fields: [userId, linkedTransferId], references: [userId, id], onDelete: Restrict, onUpdate: Restrict)
+  notes               String?              @db.VarChar(300)
+  createdAt           DateTime             @default(now()) @db.Timestamptz(3)
+
+  @@index([financialGoalId, effectiveDate, id])
+  @@index([userId, accountId, effectiveDate])
 }

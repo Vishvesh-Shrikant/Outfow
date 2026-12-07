@@ -1,6 +1,6 @@
 import Link from "next/link"
-import { Download, Edit3, History } from "lucide-react"
-import { saveTransaction } from "@/app/actions"
+import { ArrowLeftRight, Download, Edit3, History } from "lucide-react"
+import { saveTransaction, saveTransferAction } from "@/app/actions"
 import { IdempotencyInput } from "@/components/idempotency-input"
 import { StatusBanner } from "@/components/status-banner"
 import { TransactionsLedgerClient } from "@/components/transactions-ledger-client"
@@ -36,7 +36,13 @@ export default async function TransactionsPage({
 
   const editing = query.edit
     ? await db.transaction.findFirst({
-        where: { userId: ctx.userId, id: query.edit, voidedAt: null },
+        where: { userId: ctx.userId, id: query.edit, voidedAt: null, source: { notIn: ["TRANSFER", "RECONCILIATION_ADJUSTMENT"] } },
+      })
+    : null
+
+  const editingTransfer = query.editTransfer
+    ? await db.transfer.findFirst({
+        where: { userId: ctx.userId, id: query.editTransfer, voidedAt: null },
       })
     : null
 
@@ -54,7 +60,13 @@ export default async function TransactionsPage({
     endDate: query.endDate ?? "",
     minAmount: query.minAmount ?? "",
     maxAmount: query.maxAmount ?? "",
-    source: query.source === "MANUAL" || query.source === "RECURRING_PAYMENT" ? query.source : "",
+    source:
+      query.source === "MANUAL" ||
+      query.source === "RECURRING_PAYMENT" ||
+      query.source === "TRANSFER" ||
+      query.source === "RECONCILIATION_ADJUSTMENT"
+        ? query.source
+        : "",
     sort:
       query.sort === "oldest" || query.sort === "highest" || query.sort === "lowest"
         ? query.sort
@@ -98,6 +110,11 @@ export default async function TransactionsPage({
                   {inspected.category.name} / {inspected.subcategory.name} ·{" "}
                   {formatINR(inspected.amount)}
                   {inspected.fundName ? ` · Fund: ${inspected.fundName}` : ""}
+                  {inspected.debitTransfer
+                    ? ` · Transfer to ${inspected.debitTransfer.destinationAccount.name}`
+                    : inspected.creditTransfer
+                      ? ` · Transfer from ${inspected.creditTransfer.sourceAccount.name}`
+                      : ""}
                 </CardDescription>
               </div>
               <Button asChild variant="secondary" size="sm">
@@ -159,7 +176,7 @@ export default async function TransactionsPage({
           <CardHeader>
             <CardTitle>{editing ? "Edit Transaction" : "Record Transaction"}</CardTitle>
             <CardDescription>
-              Every mutation updates your monthly summaries and writes an immutable audit snapshot inside one atomic transaction.
+              Every mutation updates your monthly summaries and writes an immutable audit snapshot inside one atomic transaction. For credit card purchases, choose <strong>Debit</strong> and select the credit card account.
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -265,8 +282,18 @@ export default async function TransactionsPage({
                   />
                 </label>
 
-                <div className="flex items-center gap-2">
-                  <Button type="submit" className="flex-1">
+                <label className="inline-flex items-center gap-2 text-xs text-[var(--muted)] cursor-pointer pb-2">
+                  <input
+                    type="checkbox"
+                    name="isRefund"
+                    defaultChecked={editing?.classification === "EXPENSE_REFUND"}
+                    className="min-h-0 h-4 w-4"
+                  />
+                  Mark Credit as Expense Refund (reduces recognised spending)
+                </label>
+
+                <div className="flex items-center gap-2 lg:col-span-4 justify-end">
+                  <Button type="submit" className="min-w-[160px]">
                     {editing ? "Save Changes" : "Add Transaction"}
                   </Button>
                   {editing && (
@@ -279,6 +306,109 @@ export default async function TransactionsPage({
             )}
           </CardContent>
         </Card>
+
+        {activeAccounts.length >= 2 && (
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <ArrowLeftRight className="h-4 w-4 text-[var(--primary)]" />
+                {editingTransfer ? "Edit Internal Transfer" : "Transfer Between Accounts"}
+              </CardTitle>
+              <CardDescription>
+                Move money between your accounts—or repay a credit card by selecting your bank as <strong>From Account</strong> and the card as <strong>To Account</strong>—without inflating income or expenditure.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <form action={saveTransferAction} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end">
+                <IdempotencyInput />
+                <input type="hidden" name="returnTo" value="/transactions" />
+                {editingTransfer && <input type="hidden" name="id" value={editingTransfer.id} />}
+                {editingTransfer && <input type="hidden" name="version" value={editingTransfer.version} />}
+
+                <label className="field">
+                  From Account
+                  <select
+                    name="sourceAccountId"
+                    required
+                    defaultValue={editingTransfer?.sourceAccountId ?? query.from ?? ""}
+                  >
+                    <option value="">Select source</option>
+                    {accounts
+                      .filter(a => !a.archivedAt || a.id === editingTransfer?.sourceAccountId)
+                      .map(a => (
+                        <option key={a.id} value={a.id}>
+                          {a.name}
+                        </option>
+                      ))}
+                  </select>
+                </label>
+
+                <label className="field">
+                  To Account
+                  <select
+                    name="destinationAccountId"
+                    required
+                    defaultValue={editingTransfer?.destinationAccountId ?? ""}
+                  >
+                    <option value="">Select destination</option>
+                    {accounts
+                      .filter(a => !a.archivedAt || a.id === editingTransfer?.destinationAccountId)
+                      .map(a => (
+                        <option key={a.id} value={a.id}>
+                          {a.name} ({a.type.toLowerCase().replace("_", " ")})
+                        </option>
+                      ))}
+                  </select>
+                </label>
+
+                <label className="field">
+                  Amount (INR)
+                  <input
+                    name="amount"
+                    inputMode="decimal"
+                    required
+                    pattern="[0-9]{1,12}([.][0-9]{1,2})?"
+                    defaultValue={editingTransfer ? editingTransfer.amount.toFixed(2) : ""}
+                    placeholder="10000.00"
+                  />
+                </label>
+
+                <label className="field">
+                  Transfer Date
+                  <input
+                    name="date"
+                    type="date"
+                    required
+                    defaultValue={
+                      editingTransfer ? formatLocalDate(editingTransfer.transferDate, ctx.timezone) : todayStr
+                    }
+                  />
+                </label>
+
+                <label className="field">
+                  Description (optional)
+                  <input
+                    name="description"
+                    maxLength={500}
+                    defaultValue={editingTransfer?.description ?? ""}
+                    placeholder="Monthly fund allocation"
+                  />
+                </label>
+
+                <div className="flex items-center gap-2">
+                  <Button type="submit" className="flex-1">
+                    {editingTransfer ? "Save Transfer" : "Record Transfer"}
+                  </Button>
+                  {editingTransfer && (
+                    <Button asChild variant="secondary">
+                      <Link href="/transactions">Cancel</Link>
+                    </Button>
+                  )}
+                </div>
+              </form>
+            </CardContent>
+          </Card>
+        )}
 
         <TransactionsLedgerClient
           accounts={accounts.map(a => ({ id: a.id, name: a.name }))}

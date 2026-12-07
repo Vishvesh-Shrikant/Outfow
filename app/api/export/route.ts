@@ -19,7 +19,7 @@ export async function GET() {
     start(controller) {
       controller.enqueue(
         encoder.encode(
-          "Date,Direction,Source,Amount,Currency,Account,Category,Subcategory,Description,Fund,Status,VoidReason\r\n"
+          "Date,Direction,Source,Classification,Amount,Currency,Account,Category,Subcategory,Description,Fund,Status,VoidReason\r\n"
         )
       )
     },
@@ -44,6 +44,7 @@ export async function GET() {
                 formatLocalDate(row.transactionDate, ctx.timezone),
                 row.type,
                 row.source,
+                row.classification,
                 row.amount.toFixed(2),
                 row.account.currency,
                 row.account.name,

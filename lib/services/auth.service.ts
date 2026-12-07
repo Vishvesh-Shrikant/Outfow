@@ -74,7 +74,7 @@ export const getAuthenticatedContext = cache(async (): Promise<AuthenticatedCont
   if (!user) return null
 
   const prefs = user.preferences ?? {
-    appearance: "SYSTEM" as Appearance,
+    appearance: "LIGHT" as Appearance,
     defaultDashboardPeriod: "LAST_6_MONTHS" as DashboardPeriod,
     paymentReminders: true,
     overdueReminders: true,
@@ -146,7 +146,7 @@ export async function registerUser(params: {
           currency: "INR",
           preferences: {
             create: {
-              appearance: "SYSTEM",
+              appearance: "LIGHT",
               defaultDashboardPeriod: "LAST_6_MONTHS",
               paymentReminders: true,
               overdueReminders: true,
@@ -236,6 +236,17 @@ export async function deleteUserAccountAtomically(userId: string, confirmEmail: 
 
       await tx.notificationJob.deleteMany({ where: { userId } })
       await tx.pushSubscription.deleteMany({ where: { userId } })
+      await tx.budgetNotification.deleteMany({ where: { userId } })
+      await tx.budgetPeriod.deleteMany({ where: { userId } })
+      await tx.budget.deleteMany({ where: { userId } })
+      await tx.goalContribution.deleteMany({ where: { userId } })
+      await tx.financialGoal.deleteMany({ where: { userId } })
+      await tx.creditCardStatementPayment.deleteMany({ where: { userId } })
+      await tx.creditCardStatement.deleteMany({ where: { userId } })
+      await tx.creditCardProfile.deleteMany({ where: { userId } })
+      await tx.accountReconciliation.deleteMany({ where: { userId } })
+      await tx.accountBalanceAudit.deleteMany({ where: { userId } })
+      await tx.transfer.deleteMany({ where: { userId } })
       await tx.transactionAudit.deleteMany({ where: { userId } })
       await tx.monthlyFinancialSummary.deleteMany({ where: { userId } })
       await tx.monthlyRecap.deleteMany({ where: { userId } })

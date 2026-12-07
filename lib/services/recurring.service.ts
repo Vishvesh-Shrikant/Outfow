@@ -1,4 +1,5 @@
 import { Prisma, RecurrenceFrequency } from "@prisma/client"
+import { resolveTransactionClassification } from "../classification"
 import { db } from "../db"
 import { runSerializableMutation, type TxClient } from "../idempotency"
 import {
@@ -692,6 +693,17 @@ export async function confirmOccurrencePayment(params: {
         data: { status: "PAID", resolvedAt: now },
       })
 
+      const cat = await tx.category.findUnique({
+        where: { userId_id: { userId: params.userId, id: occ.categoryId } },
+        select: { excludeFromCashFlow: true, requiresFundName: true },
+      })
+      const classification = resolveTransactionClassification({
+        type: "DEBIT",
+        source: "RECURRING_PAYMENT",
+        excludeFromCashFlow: cat?.excludeFromCashFlow,
+        requiresFundName: cat?.requiresFundName,
+      })
+
       const createdTx = await tx.transaction.create({
         data: {
           userId: params.userId,
@@ -701,6 +713,7 @@ export async function confirmOccurrencePayment(params: {
           paymentOccurrenceId: occ.id,
           type: "DEBIT",
           source: "RECURRING_PAYMENT",
+          classification,
           amount: paidAmount,
           description: params.description?.trim() || occ.paymentName,
           fundName: occ.fundName,

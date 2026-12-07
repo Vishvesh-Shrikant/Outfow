@@ -15,11 +15,13 @@ import {
 import { RecapPopupModal } from "@/components/recap-popup-modal"
 import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/primitives"
 import { db } from "@/lib/db"
+import { getLiquidAndLiabilityTotals } from "@/lib/services/accounts.service"
 import {
   getUnifiedDashboardAnalytics,
   resolveAnalyticsDateRange,
 } from "@/lib/services/analytics.service"
 import { requireAuthenticatedContext } from "@/lib/services/auth.service"
+import { listCreditCardsWithMetrics } from "@/lib/services/credit-cards.service"
 import { getDashboardRecapState } from "@/lib/services/recaps.service"
 import { listDashboardCommitments } from "@/lib/services/recurring.service"
 import { formatLocalDate } from "@/lib/timezone"
@@ -52,32 +54,35 @@ export default async function DashboardPage({
     fallbackPreset: ctx.preferences.defaultDashboardPeriod,
   })
 
-  const [bundle, commitmentsData, recapState, recentTransactions] = await Promise.all([
-    getUnifiedDashboardAnalytics({
-      userId: ctx.userId,
-      timezone: ctx.timezone,
-      startDateStr: resolvedRange.startDateStr,
-      endDateStr: resolvedRange.endDateStr,
-    }),
-    listDashboardCommitments(ctx.userId, ctx.timezone),
-    getDashboardRecapState(ctx.userId, ctx.timezone, ctx.currency),
-    db.transaction.findMany({
-      where: { userId: ctx.userId, voidedAt: null },
-      orderBy: [{ transactionDate: "desc" }, { id: "desc" }],
-      take: 8,
-      select: {
-        id: true,
-        type: true,
-        amount: true,
-        description: true,
-        fundName: true,
-        transactionDate: true,
-        account: { select: { name: true } },
-        category: { select: { name: true, color: true, excludeFromCashFlow: true } },
-        subcategory: { select: { name: true } },
-      },
-    }),
-  ])
+  const [bundle, commitmentsData, recapState, recentTransactions, accountTotals, ccDash] =
+    await Promise.all([
+      getUnifiedDashboardAnalytics({
+        userId: ctx.userId,
+        timezone: ctx.timezone,
+        startDateStr: resolvedRange.startDateStr,
+        endDateStr: resolvedRange.endDateStr,
+      }),
+      listDashboardCommitments(ctx.userId, ctx.timezone),
+      getDashboardRecapState(ctx.userId, ctx.timezone, ctx.currency),
+      db.transaction.findMany({
+        where: { userId: ctx.userId, voidedAt: null },
+        orderBy: [{ transactionDate: "desc" }, { id: "desc" }],
+        take: 8,
+        select: {
+          id: true,
+          type: true,
+          amount: true,
+          description: true,
+          fundName: true,
+          transactionDate: true,
+          account: { select: { name: true } },
+          category: { select: { name: true, color: true, excludeFromCashFlow: true } },
+          subcategory: { select: { name: true } },
+        },
+      }),
+      getLiquidAndLiabilityTotals(ctx.userId),
+      listCreditCardsWithMetrics(ctx.userId, ctx.timezone),
+    ])
 
   const { cashFlow, comparisons, categoryAnalytics } = bundle
   const commitments = commitmentsData.items.slice(0, 7)
@@ -158,7 +163,7 @@ export default async function DashboardPage({
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <Card>
             <CardHeader className="pb-2">
-              <CardDescription>Total Credits ({resolvedRange.label})</CardDescription>
+              <CardDescription>Recognised Income ({resolvedRange.label})</CardDescription>
               <CardTitle className="text-2xl font-bold tabular-nums text-[var(--credit)] flex items-center gap-1.5">
                 <ArrowDownLeft className="h-5 w-5" aria-hidden="true" />
                 {formatINR(cashFlow.totalCredits)}
@@ -172,7 +177,7 @@ export default async function DashboardPage({
 
           <Card>
             <CardHeader className="pb-2">
-              <CardDescription>Total Debits ({resolvedRange.label})</CardDescription>
+              <CardDescription>Recognised Expenditure ({resolvedRange.label})</CardDescription>
               <CardTitle className="text-2xl font-bold tabular-nums text-[var(--debit)] flex items-center gap-1.5">
                 <ArrowUpRight className="h-5 w-5" aria-hidden="true" />
                 {formatINR(cashFlow.totalDebits)}
@@ -186,7 +191,7 @@ export default async function DashboardPage({
 
           <Card>
             <CardHeader className="pb-2">
-              <CardDescription>Cash-Flow Delta (Credits − Debits)</CardDescription>
+              <CardDescription>Income–Expenditure Delta</CardDescription>
               <CardTitle
                 className={`text-2xl font-bold tabular-nums ${
                   deltaIsNeg ? "text-[var(--debit)]" : "text-[var(--delta)]"
@@ -197,27 +202,62 @@ export default async function DashboardPage({
             </CardHeader>
             <CardContent className="space-y-1 text-[11px] text-[var(--muted)]">
               <p className="m-0">{formatComparisonNote("prev month", comparisons.delta.vsPrevMonth)}</p>
-              <p className="m-0">{formatComparisonNote("prev 3M avg", comparisons.delta.vsPrev3Avg)}</p>
+              <p className="m-0">
+                Avg/mo: <strong>{formatINR(cashFlow.averageMonthlyDelta, { signed: true })}</strong>
+              </p>
             </CardContent>
           </Card>
 
           <Card>
             <CardHeader className="pb-2">
-              <CardDescription>
-                Average Monthly Cash-Flow Delta ({cashFlow.monthCount} mo)
-              </CardDescription>
+              <CardDescription>Liquid Cash-Flow Delta ({resolvedRange.label})</CardDescription>
               <CardTitle
                 className={`text-2xl font-bold tabular-nums ${
-                  avgIsNeg ? "text-[var(--debit)]" : "text-[var(--primary)]"
+                  cashFlow.liquidCashFlowDelta.startsWith("-")
+                    ? "text-[var(--debit)]"
+                    : "text-[var(--primary)]"
                 }`}
               >
-                {formatINR(cashFlow.averageMonthlyDelta, { signed: true })}
+                {formatINR(cashFlow.liquidCashFlowDelta, { signed: true })}
               </CardTitle>
             </CardHeader>
             <CardContent className="text-[11px] text-[var(--muted)]">
               <p className="m-0">
-                Includes zero-activity calendar months and investment debits; excludes voided entries &amp; internal transfers.
+                Inflows {formatINR(cashFlow.liquidInflows)} · Outflows {formatINR(cashFlow.liquidOutflows)} (excludes card purchases until repaid &amp; balance adjustments).
               </p>
+            </CardContent>
+          </Card>
+        </div>
+
+        {/* V2 Balances & Credit Cards Strip */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 tabular-nums">
+          <Card>
+            <CardHeader className="pb-1">
+              <CardDescription>Recorded Liquid Balance</CardDescription>
+              <CardTitle className="text-lg font-bold">
+                {formatINR(accountTotals.totalLiquidBalance)}
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="text-[11px] text-[var(--muted)]">
+              Across active liquid accounts ·{" "}
+              <Link href="/accounts" className="text-[var(--primary)] hover:underline">
+                Accounts →
+              </Link>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader className="pb-1">
+              <CardDescription>Credit Card Outstanding</CardDescription>
+              <CardTitle className="text-lg font-bold text-[var(--debit)]">
+                {formatINR(ccDash.totalOutstanding)}
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="text-[11px] text-[var(--muted)]">
+              Billed unpaid: <strong className="text-[var(--text)]">{formatINR(ccDash.totalUpcomingDue)}</strong> ·{" "}
+              <Link href="/credit-cards" className="text-[var(--primary)] hover:underline">
+                Cards →
+              </Link>
             </CardContent>
           </Card>
         </div>

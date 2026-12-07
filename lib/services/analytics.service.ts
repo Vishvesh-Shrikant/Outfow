@@ -1,4 +1,4 @@
-import { DashboardPeriod, Prisma, TransactionType } from "@prisma/client"
+import { DashboardPeriod, Prisma, TransactionClassification, TransactionType } from "@prisma/client"
 import { db } from "../db"
 import {
   fromDbDate,
@@ -96,6 +96,7 @@ export async function resolveAnalyticsDateRange(params: {
 interface AggregatedCell {
   monthKey: string
   type: TransactionType
+  classification: TransactionClassification
   categoryId: string
   subcategoryId: string
   accountId: string
@@ -104,11 +105,11 @@ interface AggregatedCell {
 }
 
 /**
- * Hybrid Analytics Reader (Section 43):
+ * Hybrid Analytics Reader (V2):
  *   - Uses MonthlyFinancialSummary for complete calendar months.
  *   - Uses parameterized PostgreSQL aggregation over Transaction for partial months.
  *   - Never overlaps complete and partial ranges.
- *   - Excludes categories with `excludeFromCashFlow = true` unless explicitly requested.
+ *   - Always excludes BALANCE_ADJUSTMENT from income, expenditure, and liquid cash flow.
  */
 async function loadHybridCells(params: {
   userId: string
@@ -135,13 +136,14 @@ async function loadHybridCells(params: {
       where: {
         userId: params.userId,
         monthStart: { in: monthDates },
+        classification: { not: "BALANCE_ADJUSTMENT" },
         ...(params.accountId ? { accountId: params.accountId } : {}),
         ...(params.categoryId ? { categoryId: params.categoryId } : {}),
-        ...(params.includeExcludedTransfers ? {} : { category: { excludeFromCashFlow: false } }),
       },
       select: {
         monthStart: true,
         type: true,
+        classification: true,
         categoryId: true,
         subcategoryId: true,
         accountId: true,
@@ -154,6 +156,7 @@ async function loadHybridCells(params: {
       cells.push({
         monthKey: fromDbDate(r.monthStart).slice(0, 7),
         type: r.type,
+        classification: r.classification,
         categoryId: r.categoryId,
         subcategoryId: r.subcategoryId,
         accountId: r.accountId,
@@ -165,17 +168,17 @@ async function loadHybridCells(params: {
 
   for (const slice of split.partialSlices) {
     const grouped = await db.transaction.groupBy({
-      by: ["type", "categoryId", "subcategoryId", "accountId"],
+      by: ["type", "classification", "categoryId", "subcategoryId", "accountId"],
       where: {
         userId: params.userId,
         voidedAt: null,
+        classification: { not: "BALANCE_ADJUSTMENT" },
         transactionDate: {
           gte: slice.startUtc,
           lt: slice.endUtcExclusive,
         },
         ...(params.accountId ? { accountId: params.accountId } : {}),
         ...(params.categoryId ? { categoryId: params.categoryId } : {}),
-        ...(params.includeExcludedTransfers ? {} : { category: { excludeFromCashFlow: false } }),
       },
       _sum: { amount: true },
       _count: { _all: true },
@@ -186,6 +189,7 @@ async function loadHybridCells(params: {
       cells.push({
         monthKey: slice.monthKey,
         type: g.type,
+        classification: g.classification,
         categoryId: g.categoryId,
         subcategoryId: g.subcategoryId,
         accountId: g.accountId,
@@ -237,8 +241,13 @@ export async function getCashFlowSeries(params: {
   for (const c of cells) {
     const bucket = monthMap.get(c.monthKey)
     if (!bucket) continue
-    if (c.type === "CREDIT") bucket.credits = bucket.credits.plus(c.amount)
-    else bucket.debits = bucket.debits.plus(c.amount)
+    if (c.classification === "INCOME") {
+      bucket.credits = bucket.credits.plus(c.amount)
+    } else if (c.classification === "EXPENSE") {
+      bucket.debits = bucket.debits.plus(c.amount)
+    } else if (c.classification === "EXPENSE_REFUND") {
+      bucket.debits = bucket.debits.minus(c.amount)
+    }
   }
 
   let totalCredits = new Prisma.Decimal(0)
@@ -332,14 +341,19 @@ export async function getCategoryAnalytics(params: {
     categories.flatMap(c => c.subcategories.map(s => [s.id, s.name] as const))
   )
 
-  // Compute comparison baselines per (type, categoryId)
+  // Compute comparison baselines per (type, categoryId) using recognised income/expense classifications
+  const recognisedCells = comparisonResult.cells.filter(
+    c => c.classification === "INCOME" || c.classification === "EXPENSE" || c.classification === "EXPENSE_REFUND"
+  )
   const compLookup = new Map<string, Map<string, Prisma.Decimal>>()
-  for (const cell of comparisonResult.cells) {
-    const key = `${cell.type}:${cell.categoryId}`
+  for (const cell of recognisedCells) {
+    const effectiveType: TransactionType = cell.classification === "INCOME" ? "CREDIT" : "DEBIT"
+    const signedAmt = cell.classification === "EXPENSE_REFUND" ? cell.amount.negated() : cell.amount
+    const key = `${effectiveType}:${cell.categoryId}`
     const monthTotals = compLookup.get(key) ?? new Map<string, Prisma.Decimal>()
     monthTotals.set(
       cell.monthKey,
-      (monthTotals.get(cell.monthKey) ?? new Prisma.Decimal(0)).plus(cell.amount)
+      (monthTotals.get(cell.monthKey) ?? new Prisma.Decimal(0)).plus(signedAmt)
     )
     compLookup.set(key, monthTotals)
   }
@@ -348,7 +362,11 @@ export async function getCategoryAnalytics(params: {
     totalExact: string
     items: CategoryBreakdownItem[]
   } {
-    const filtered = mainResult.cells.filter(c => c.type === targetType)
+    const filtered = mainResult.cells.filter(c =>
+      targetType === "CREDIT"
+        ? c.classification === "INCOME"
+        : c.classification === "EXPENSE" || c.classification === "EXPENSE_REFUND"
+    )
     let grandTotal = new Prisma.Decimal(0)
 
     const byCat = new Map<
@@ -361,19 +379,20 @@ export async function getCategoryAnalytics(params: {
     >()
 
     for (const c of filtered) {
-      grandTotal = grandTotal.plus(c.amount)
+      const signedAmt = c.classification === "EXPENSE_REFUND" ? c.amount.negated() : c.amount
+      grandTotal = grandTotal.plus(signedAmt)
       const entry = byCat.get(c.categoryId) ?? {
         amount: new Prisma.Decimal(0),
         count: 0,
         subs: new Map(),
       }
-      entry.amount = entry.amount.plus(c.amount)
+      entry.amount = entry.amount.plus(signedAmt)
       entry.count += c.count
       const subEntry = entry.subs.get(c.subcategoryId) ?? {
         amount: new Prisma.Decimal(0),
         count: 0,
       }
-      subEntry.amount = subEntry.amount.plus(c.amount)
+      subEntry.amount = subEntry.amount.plus(signedAmt)
       subEntry.count += c.count
       entry.subs.set(c.subcategoryId, subEntry)
       byCat.set(c.categoryId, entry)
@@ -529,10 +548,14 @@ export async function getUnifiedDashboardAnalytics(params: {
   const unionEnd = params.endDateStr > curEndStr ? params.endDateStr : curEndStr
   const todayStr = localToday(params.timezone)
 
-  const [categories, unionData, mainRangeCells] = await Promise.all([
+  const [categories, accounts, unionData, mainRangeCells] = await Promise.all([
     db.category.findMany({
       where: { userId: params.userId, excludeFromCashFlow: false },
       include: { subcategories: true },
+    }),
+    db.financialAccount.findMany({
+      where: { userId: params.userId },
+      select: { id: true, isLiquid: true, type: true },
     }),
     loadHybridCells({
       userId: params.userId,
@@ -563,16 +586,32 @@ export async function getUnifiedDashboardAnalytics(params: {
     ? mainRangeCells.cells
     : unionData.cells.filter(c => mainMonthsSet.has(c.monthKey))
 
-  // 1. Cash-flow series for selected period
+  const liquidAccountIds = new Set(
+    accounts.filter(a => a.isLiquid && a.type !== "CREDIT_CARD").map(a => a.id)
+  )
+
+  // 1. Recognised income/expense series + Liquid Cash-Flow Delta for selected period
   const monthMap = new Map<string, { credits: Prisma.Decimal; debits: Prisma.Decimal }>()
   for (const m of mainSplit.allMonths) {
     monthMap.set(m, { credits: new Prisma.Decimal(0), debits: new Prisma.Decimal(0) })
   }
+  let liquidInflows = new Prisma.Decimal(0)
+  let liquidOutflows = new Prisma.Decimal(0)
+  let investmentTotal = new Prisma.Decimal(0)
+
   for (const c of mainCells) {
+    if (liquidAccountIds.has(c.accountId)) {
+      if (c.type === "CREDIT") liquidInflows = liquidInflows.plus(c.amount)
+      else liquidOutflows = liquidOutflows.plus(c.amount)
+    }
+    if (c.classification === "INVESTMENT_CONTRIBUTION") {
+      investmentTotal = investmentTotal.plus(c.amount)
+    }
     const bucket = monthMap.get(c.monthKey)
     if (!bucket) continue
-    if (c.type === "CREDIT") bucket.credits = bucket.credits.plus(c.amount)
-    else bucket.debits = bucket.debits.plus(c.amount)
+    if (c.classification === "INCOME") bucket.credits = bucket.credits.plus(c.amount)
+    else if (c.classification === "EXPENSE") bucket.debits = bucket.debits.plus(c.amount)
+    else if (c.classification === "EXPENSE_REFUND") bucket.debits = bucket.debits.minus(c.amount)
   }
 
   let totalCredits = new Prisma.Decimal(0)
@@ -609,8 +648,9 @@ export async function getUnifiedDashboardAnalytics(params: {
   for (const c of unionData.cells) {
     const b = compTotals.get(c.monthKey)
     if (!b) continue
-    if (c.type === "CREDIT") b.credits = b.credits.plus(c.amount)
-    else b.debits = b.debits.plus(c.amount)
+    if (c.classification === "INCOME") b.credits = b.credits.plus(c.amount)
+    else if (c.classification === "EXPENSE") b.debits = b.debits.plus(c.amount)
+    else if (c.classification === "EXPENSE_REFUND") b.debits = b.debits.minus(c.amount)
   }
   const getComp = (m: string) => {
     const b = compTotals.get(m)!
@@ -645,26 +685,40 @@ export async function getUnifiedDashboardAnalytics(params: {
   const compCatLookup = new Map<string, Map<string, Prisma.Decimal>>()
   for (const cell of unionData.cells) {
     if (!compTotals.has(cell.monthKey)) continue
-    const key = `${cell.type}:${cell.categoryId}`
+    if (
+      cell.classification !== "INCOME" &&
+      cell.classification !== "EXPENSE" &&
+      cell.classification !== "EXPENSE_REFUND"
+    ) {
+      continue
+    }
+    const effectiveType: TransactionType = cell.classification === "INCOME" ? "CREDIT" : "DEBIT"
+    const signedAmt = cell.classification === "EXPENSE_REFUND" ? cell.amount.negated() : cell.amount
+    const key = `${effectiveType}:${cell.categoryId}`
     const mt = compCatLookup.get(key) ?? new Map<string, Prisma.Decimal>()
-    mt.set(cell.monthKey, (mt.get(cell.monthKey) ?? new Prisma.Decimal(0)).plus(cell.amount))
+    mt.set(cell.monthKey, (mt.get(cell.monthKey) ?? new Prisma.Decimal(0)).plus(signedAmt))
     compCatLookup.set(key, mt)
   }
 
   function buildDirection(targetType: TransactionType) {
-    const filtered = mainCells.filter(c => c.type === targetType)
+    const filtered = mainCells.filter(c =>
+      targetType === "CREDIT"
+        ? c.classification === "INCOME"
+        : c.classification === "EXPENSE" || c.classification === "EXPENSE_REFUND"
+    )
     let grand = new Prisma.Decimal(0)
     const byCat = new Map<
       string,
       { amount: Prisma.Decimal; count: number; subs: Map<string, { amount: Prisma.Decimal; count: number }> }
     >()
     for (const c of filtered) {
-      grand = grand.plus(c.amount)
+      const signedAmt = c.classification === "EXPENSE_REFUND" ? c.amount.negated() : c.amount
+      grand = grand.plus(signedAmt)
       const entry = byCat.get(c.categoryId) ?? { amount: new Prisma.Decimal(0), count: 0, subs: new Map() }
-      entry.amount = entry.amount.plus(c.amount)
+      entry.amount = entry.amount.plus(signedAmt)
       entry.count += c.count
       const se = entry.subs.get(c.subcategoryId) ?? { amount: new Prisma.Decimal(0), count: 0 }
-      se.amount = se.amount.plus(c.amount)
+      se.amount = se.amount.plus(signedAmt)
       se.count += c.count
       entry.subs.set(c.subcategoryId, se)
       byCat.set(c.categoryId, entry)
@@ -705,6 +759,8 @@ export async function getUnifiedDashboardAnalytics(params: {
     return { totalExact: grand.toFixed(2), items }
   }
 
+  const liquidCashFlowDelta = liquidInflows.minus(liquidOutflows)
+
   return {
     cashFlow: {
       totalCredits: totalCredits.toFixed(2),
@@ -712,6 +768,10 @@ export async function getUnifiedDashboardAnalytics(params: {
       cashFlowDelta: cashFlowDelta.toFixed(2),
       averageMonthlyDelta: averageMonthlyDelta.toFixed(2),
       averageMonthlyDeltaNumber: Number(averageMonthlyDelta.toFixed(2)),
+      liquidInflows: liquidInflows.toFixed(2),
+      liquidOutflows: liquidOutflows.toFixed(2),
+      liquidCashFlowDelta: liquidCashFlowDelta.toFixed(2),
+      investmentTotal: investmentTotal.toFixed(2),
       monthCount: mainSplit.allMonths.length,
       hasPartialMonths: mainSplit.partialMonthKeys.size > 0,
       series,

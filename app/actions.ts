@@ -14,7 +14,13 @@ import { redirect } from "next/navigation"
 import { z } from "zod"
 import { signOut } from "@/auth"
 import { IdempotencyConflictError } from "@/lib/idempotency"
-import { createAccount, setAccountArchived, updateAccount } from "@/lib/services/accounts.service"
+import {
+  createAccount,
+  initializeOrUpdateOpeningBalance,
+  rebuildAccountBalancesForUser,
+  setAccountArchived,
+  updateAccount,
+} from "@/lib/services/accounts.service"
 import {
   deleteUserAccountAtomically,
   requireAuthenticatedContext,
@@ -30,8 +36,19 @@ import {
   setSubcategoryArchived,
   updateCategory,
 } from "@/lib/services/categories.service"
+import {
+  confirmCreditCardStatement,
+  createCreditCardAccount,
+  generateCreditCardStatement,
+  recordCreditCardRepayment,
+  updateCreditCardConfig,
+} from "@/lib/services/credit-cards.service"
 import { revokeUserPushSubscription } from "@/lib/services/notifications.service"
 import { markMonthlyRecapViewed } from "@/lib/services/recaps.service"
+import {
+  finalizeReconciliation,
+  resolveExistingReconciliation,
+} from "@/lib/services/reconciliation.service"
 import {
   cancelRecurringSchedulePermanently,
   confirmOccurrencePayment,
@@ -46,6 +63,11 @@ import {
   updateTransactionRecord,
   voidTransactionRecord,
 } from "@/lib/services/transactions.service"
+import {
+  createTransfer,
+  updateTransfer,
+  voidTransfer,
+} from "@/lib/services/transfers.service"
 
 const nonEmptyId = z.string().trim().min(1).max(100)
 const shortText = z.string().trim().min(1).max(100)
@@ -54,6 +76,14 @@ const amountSchema = z
   .trim()
   .regex(/^\d{1,12}(\.\d{1,2})?$/, "Enter a valid positive amount with up to 2 decimal places")
   .refine(v => new Prisma.Decimal(v).gt(0), "Amount must be greater than zero")
+const signedAmountSchema = z
+  .string()
+  .trim()
+  .regex(/^-?\d{1,12}(\.\d{1,2})?$/, "Enter a valid amount with up to 2 decimal places")
+const nonNegativeAmountSchema = z
+  .string()
+  .trim()
+  .regex(/^\d{1,12}(\.\d{1,2})?$/, "Enter a valid non-negative amount with up to 2 decimal places")
 const isoDateSchema = z
   .string()
   .trim()
@@ -90,9 +120,13 @@ export async function saveAccount(formData: FormData) {
         .trim()
         .optional()
         .refine(v => !v || /^\d{4}$/.test(v), "Last 4 digits must be exactly 4 numbers"),
+      openingBalance: z.string().trim().optional(),
+      openingBalanceDate: z.string().trim().optional(),
       idempotencyKey: z.string().trim().max(128).optional(),
     })
     const parsed = schema.parse(raw)
+    const isLiquidProvided = formData.has("isLiquid")
+    const isLiquid = formData.get("isLiquid") === "on"
     if (parsed.id) {
       savedKey = "account-updated"
       await updateAccount({
@@ -102,6 +136,7 @@ export async function saveAccount(formData: FormData) {
         type: parsed.type,
         institutionName: parsed.institutionName || null,
         lastFourDigits: parsed.lastFourDigits || null,
+        ...(isLiquidProvided ? { isLiquid } : {}),
       })
     } else {
       await createAccount({
@@ -110,6 +145,10 @@ export async function saveAccount(formData: FormData) {
         type: parsed.type,
         institutionName: parsed.institutionName || null,
         lastFourDigits: parsed.lastFourDigits || null,
+        ...(isLiquidProvided ? { isLiquid } : {}),
+        openingBalance: parsed.openingBalance || null,
+        openingBalanceDateStr: parsed.openingBalanceDate || null,
+        timezone: ctx.timezone,
         idempotencyKey: parsed.idempotencyKey || null,
       })
     }
@@ -268,6 +307,8 @@ export async function saveTransaction(formData: FormData) {
       })
       .parse(raw)
 
+    const isRefund = parsed.type === "CREDIT" && formData.get("isRefund") === "on"
+
     if (parsed.id) {
       savedKey = "transaction-updated"
       await updateTransactionRecord({
@@ -282,6 +323,7 @@ export async function saveTransaction(formData: FormData) {
         dateStr: parsed.date,
         description: parsed.description || null,
         fundName: parsed.fundName || null,
+        classification: isRefund ? "EXPENSE_REFUND" : null,
         idempotencyKey: parsed.idempotencyKey || null,
       })
     } else {
@@ -296,6 +338,7 @@ export async function saveTransaction(formData: FormData) {
         dateStr: parsed.date,
         description: parsed.description || null,
         fundName: parsed.fundName || null,
+        classification: isRefund ? "EXPENSE_REFUND" : null,
         idempotencyKey: parsed.idempotencyKey || null,
       })
     }
@@ -303,6 +346,8 @@ export async function saveTransaction(formData: FormData) {
     redirect(`${returnTo}?error=${mapActionError(err)}`)
   }
   revalidatePath("/transactions")
+  revalidatePath("/accounts")
+  revalidatePath("/credit-cards")
   revalidatePath("/investments")
   revalidatePath("/analytics")
   revalidatePath("/")
@@ -335,6 +380,8 @@ export async function voidTransaction(formData: FormData) {
     redirect(`/transactions?error=${mapActionError(err)}`)
   }
   revalidatePath("/transactions")
+  revalidatePath("/accounts")
+  revalidatePath("/credit-cards")
   revalidatePath("/recurring")
   revalidatePath("/")
   redirect("/transactions?saved=transaction-voided")
@@ -563,4 +610,376 @@ export async function deleteAccountAction(formData: FormData) {
     redirect(`/settings?error=${mapActionError(err)}`)
   }
   await signOut({ redirectTo: "/login?deleted=1" })
+}
+
+// ---------------- V2: Transfers ----------------
+
+export async function saveTransferAction(formData: FormData) {
+  const ctx = await requireAuthenticatedContext()
+  const raw = Object.fromEntries(formData)
+  const returnTo = typeof raw.returnTo === "string" && raw.returnTo.startsWith("/") ? raw.returnTo : "/transactions"
+  let savedKey = "transfer-created"
+  try {
+    const parsed = z
+      .object({
+        id: z.string().trim().optional(),
+        version: z.coerce.number().int().positive().optional(),
+        sourceAccountId: nonEmptyId,
+        destinationAccountId: nonEmptyId,
+        amount: amountSchema,
+        date: isoDateSchema,
+        description: z.string().trim().max(500).optional(),
+        idempotencyKey: z.string().trim().max(128).optional(),
+      })
+      .parse(raw)
+
+    if (parsed.id) {
+      savedKey = "transfer-updated"
+      await updateTransfer({
+        userId: ctx.userId,
+        timezone: ctx.timezone,
+        id: parsed.id,
+        expectedVersion: parsed.version ?? 1,
+        sourceAccountId: parsed.sourceAccountId,
+        destinationAccountId: parsed.destinationAccountId,
+        amount: parsed.amount,
+        dateStr: parsed.date,
+        description: parsed.description || null,
+        idempotencyKey: parsed.idempotencyKey || null,
+      })
+    } else {
+      await createTransfer({
+        userId: ctx.userId,
+        timezone: ctx.timezone,
+        sourceAccountId: parsed.sourceAccountId,
+        destinationAccountId: parsed.destinationAccountId,
+        amount: parsed.amount,
+        dateStr: parsed.date,
+        description: parsed.description || null,
+        idempotencyKey: parsed.idempotencyKey || null,
+      })
+    }
+  } catch (err) {
+    redirect(`${returnTo}?error=${mapActionError(err)}`)
+  }
+  revalidatePath("/transactions")
+  revalidatePath("/accounts")
+  revalidatePath("/credit-cards")
+  revalidatePath("/")
+  redirect(`${returnTo}?saved=${savedKey}`)
+}
+
+export async function voidTransferAction(formData: FormData) {
+  const ctx = await requireAuthenticatedContext()
+  const raw = Object.fromEntries(formData)
+  const returnTo = typeof raw.returnTo === "string" && raw.returnTo.startsWith("/") ? raw.returnTo : "/transactions"
+  try {
+    const parsed = z
+      .object({
+        id: nonEmptyId,
+        version: z.coerce.number().int().positive().optional(),
+        reason: z.string().trim().min(1, "Enter a reason for voiding").max(300),
+        idempotencyKey: z.string().trim().max(128).optional(),
+      })
+      .parse(raw)
+
+    await voidTransfer({
+      userId: ctx.userId,
+      id: parsed.id,
+      expectedVersion: parsed.version,
+      reason: parsed.reason,
+      idempotencyKey: parsed.idempotencyKey || null,
+    })
+  } catch (err) {
+    redirect(`${returnTo}?error=${mapActionError(err)}`)
+  }
+  revalidatePath("/transactions")
+  revalidatePath("/accounts")
+  revalidatePath("/credit-cards")
+  revalidatePath("/")
+  redirect(`${returnTo}?saved=transfer-voided`)
+}
+
+// ---------------- V2: Account Balances & Reconciliation ----------------
+
+export async function updateOpeningBalanceAction(formData: FormData) {
+  const ctx = await requireAuthenticatedContext()
+  const raw = Object.fromEntries(formData)
+  const accountId = String(raw.accountId || "")
+  const returnTo = accountId ? `/accounts/${accountId}` : "/accounts"
+  try {
+    const parsed = z
+      .object({
+        accountId: nonEmptyId,
+        openingBalance: signedAmountSchema,
+        effectiveDate: isoDateSchema,
+        reason: z.string().trim().max(300).optional(),
+        idempotencyKey: z.string().trim().max(128).optional(),
+      })
+      .parse(raw)
+
+    await initializeOrUpdateOpeningBalance({
+      userId: ctx.userId,
+      timezone: ctx.timezone,
+      accountId: parsed.accountId,
+      openingBalance: parsed.openingBalance,
+      effectiveDateStr: parsed.effectiveDate,
+      reason: parsed.reason || null,
+      idempotencyKey: parsed.idempotencyKey || null,
+    })
+  } catch (err) {
+    redirect(`${returnTo}?error=${mapActionError(err)}`)
+  }
+  revalidatePath("/accounts")
+  revalidatePath(returnTo)
+  revalidatePath("/")
+  redirect(`${returnTo}?saved=opening-balance-saved`)
+}
+
+export async function rebuildAccountBalancesAction() {
+  const ctx = await requireAuthenticatedContext()
+  try {
+    await rebuildAccountBalancesForUser(ctx.userId)
+  } catch (err) {
+    redirect(`/accounts?error=${mapActionError(err)}`)
+  }
+  revalidatePath("/accounts")
+  revalidatePath("/")
+  redirect("/accounts?saved=balances-rebuilt")
+}
+
+export async function finalizeReconciliationAction(formData: FormData) {
+  const ctx = await requireAuthenticatedContext()
+  const raw = Object.fromEntries(formData)
+  const accountId = String(raw.accountId || "")
+  const returnTo = accountId ? `/accounts/${accountId}` : "/accounts"
+  let savedKey = "reconciled"
+  try {
+    const parsed = z
+      .object({
+        accountId: nonEmptyId,
+        actualBalance: signedAmountSchema,
+        expectedRecordedBalance: signedAmountSchema.optional(),
+        date: isoDateSchema,
+        resolutionMode: z.enum(["MATCH_OR_PENDING", "CREATE_ADJUSTMENT"]),
+        notes: z.string().trim().max(500).optional(),
+        idempotencyKey: z.string().trim().max(128).optional(),
+      })
+      .parse(raw)
+
+    const res = await finalizeReconciliation({
+      userId: ctx.userId,
+      accountId: parsed.accountId,
+      actualBalance: parsed.actualBalance,
+      expectedRecordedBalance: parsed.expectedRecordedBalance ?? null,
+      dateStr: parsed.date,
+      timezone: ctx.timezone,
+      resolutionMode: parsed.resolutionMode,
+      notes: parsed.notes || null,
+      idempotencyKey: parsed.idempotencyKey || null,
+    })
+    savedKey =
+      res.response.status === "PENDING"
+        ? "reconciliation-pending"
+        : res.response.status === "ADJUSTED"
+          ? "reconciliation-adjusted"
+          : "reconciled"
+  } catch (err) {
+    redirect(`${returnTo}?error=${mapActionError(err)}`)
+  }
+  revalidatePath("/accounts")
+  revalidatePath(returnTo)
+  revalidatePath("/transactions")
+  revalidatePath("/")
+  redirect(`${returnTo}?saved=${savedKey}`)
+}
+
+export async function resolveReconciliationAction(formData: FormData) {
+  const ctx = await requireAuthenticatedContext()
+  const raw = Object.fromEntries(formData)
+  const returnTo = typeof raw.returnTo === "string" && raw.returnTo.startsWith("/") ? raw.returnTo : "/accounts"
+  try {
+    const parsed = z
+      .object({
+        reconciliationId: nonEmptyId,
+        action: z.enum(["RECALCULATE", "ADJUST", "CANCEL"]),
+        notes: z.string().trim().max(500).optional(),
+        idempotencyKey: z.string().trim().max(128).optional(),
+      })
+      .parse(raw)
+
+    await resolveExistingReconciliation({
+      userId: ctx.userId,
+      reconciliationId: parsed.reconciliationId,
+      action: parsed.action,
+      notes: parsed.notes || null,
+      idempotencyKey: parsed.idempotencyKey || null,
+    })
+  } catch (err) {
+    redirect(`${returnTo}?error=${mapActionError(err)}`)
+  }
+  revalidatePath("/accounts")
+  revalidatePath(returnTo)
+  revalidatePath("/transactions")
+  redirect(`${returnTo}?saved=reconciled`)
+}
+
+// ---------------- V2: Credit Cards ----------------
+
+export async function saveCreditCardAction(formData: FormData) {
+  const ctx = await requireAuthenticatedContext()
+  const raw = Object.fromEntries(formData)
+  let savedKey = "card-created"
+  try {
+    if (raw.profileId) {
+      savedKey = "card-updated"
+      const parsed = z
+        .object({
+          profileId: nonEmptyId,
+          creditLimit: nonNegativeAmountSchema,
+          statementDay: z.coerce.number().int().min(1).max(31),
+          dueDay: z.coerce.number().int().min(1).max(31).optional(),
+          dueDaysAfterStatement: z.coerce.number().int().min(1).max(45).optional(),
+          reminderLeadDays: z.coerce.number().int().min(0).max(30).optional(),
+        })
+        .parse(raw)
+
+      await updateCreditCardConfig({
+        userId: ctx.userId,
+        profileId: parsed.profileId,
+        creditLimit: parsed.creditLimit,
+        statementDay: parsed.statementDay,
+        dueDay: parsed.dueDay ?? null,
+        dueDaysAfterStatement: parsed.dueDaysAfterStatement ?? 20,
+        reminderLeadDays: parsed.reminderLeadDays ?? 3,
+        remindersEnabled: formData.get("remindersEnabled") === "on",
+      })
+    } else {
+      const parsed = z
+        .object({
+          name: shortText,
+          institutionName: z.string().trim().max(100).optional(),
+          lastFourDigits: z
+            .string()
+            .trim()
+            .optional()
+            .refine(v => !v || /^\d{4}$/.test(v), "Last 4 digits must be 4 numbers"),
+          creditLimit: nonNegativeAmountSchema,
+          statementDay: z.coerce.number().int().min(1).max(31),
+          dueDay: z.coerce.number().int().min(1).max(31).optional(),
+          dueDaysAfterStatement: z.coerce.number().int().min(1).max(45).optional(),
+          reminderLeadDays: z.coerce.number().int().min(0).max(30).optional(),
+          initialOutstanding: nonNegativeAmountSchema.optional(),
+          idempotencyKey: z.string().trim().max(128).optional(),
+        })
+        .parse(raw)
+
+      await createCreditCardAccount({
+        userId: ctx.userId,
+        name: parsed.name,
+        institutionName: parsed.institutionName || null,
+        lastFourDigits: parsed.lastFourDigits || null,
+        creditLimit: parsed.creditLimit,
+        statementDay: parsed.statementDay,
+        dueDay: parsed.dueDay ?? null,
+        dueDaysAfterStatement: parsed.dueDaysAfterStatement ?? 20,
+        reminderLeadDays: parsed.reminderLeadDays ?? 3,
+        remindersEnabled: formData.get("remindersEnabled") === "on",
+        initialOutstanding: parsed.initialOutstanding || null,
+        timezone: ctx.timezone,
+        idempotencyKey: parsed.idempotencyKey || null,
+      })
+    }
+  } catch (err) {
+    redirect(`/credit-cards?error=${mapActionError(err)}`)
+  }
+  revalidatePath("/credit-cards")
+  revalidatePath("/accounts")
+  revalidatePath("/")
+  redirect(`/credit-cards?saved=${savedKey}`)
+}
+
+export async function generateStatementAction(formData: FormData) {
+  const ctx = await requireAuthenticatedContext()
+  const raw = Object.fromEntries(formData)
+  try {
+    const parsed = z
+      .object({
+        profileId: nonEmptyId,
+        month: z.string().trim().regex(/^\d{4}-\d{2}$/),
+      })
+      .parse(raw)
+    const [year, month] = parsed.month.split("-").map(Number)
+    await generateCreditCardStatement({
+      userId: ctx.userId,
+      profileId: parsed.profileId,
+      year,
+      month,
+      timezone: ctx.timezone,
+    })
+  } catch (err) {
+    redirect(`/credit-cards?error=${mapActionError(err)}`)
+  }
+  revalidatePath("/credit-cards")
+  redirect("/credit-cards?saved=statement-generated")
+}
+
+export async function confirmStatementAction(formData: FormData) {
+  const ctx = await requireAuthenticatedContext()
+  const raw = Object.fromEntries(formData)
+  try {
+    const parsed = z
+      .object({
+        statementId: nonEmptyId,
+        statementAmount: nonNegativeAmountSchema,
+        minimumAmountDue: nonNegativeAmountSchema.optional(),
+      })
+      .parse(raw)
+    await confirmCreditCardStatement({
+      userId: ctx.userId,
+      statementId: parsed.statementId,
+      statementAmount: parsed.statementAmount,
+      minimumAmountDue: parsed.minimumAmountDue || null,
+    })
+  } catch (err) {
+    redirect(`/credit-cards?error=${mapActionError(err)}`)
+  }
+  revalidatePath("/credit-cards")
+  redirect("/credit-cards?saved=statement-confirmed")
+}
+
+export async function recordCardRepaymentAction(formData: FormData) {
+  const ctx = await requireAuthenticatedContext()
+  const raw = Object.fromEntries(formData)
+  try {
+    const parsed = z
+      .object({
+        sourceAccountId: nonEmptyId,
+        creditCardAccountId: nonEmptyId,
+        amount: amountSchema,
+        date: isoDateSchema,
+        description: z.string().trim().max(500).optional(),
+        targetStatementId: z.string().trim().optional(),
+        idempotencyKey: z.string().trim().max(128).optional(),
+      })
+      .parse(raw)
+    await recordCreditCardRepayment({
+      userId: ctx.userId,
+      timezone: ctx.timezone,
+      sourceAccountId: parsed.sourceAccountId,
+      creditCardAccountId: parsed.creditCardAccountId,
+      amount: parsed.amount,
+      dateStr: parsed.date,
+      description: parsed.description || null,
+      targetStatementId: parsed.targetStatementId || null,
+      idempotencyKey: parsed.idempotencyKey || null,
+    })
+  } catch (err) {
+    redirect(`/credit-cards?error=${mapActionError(err)}`)
+  }
+  revalidatePath("/credit-cards")
+  revalidatePath("/accounts")
+  revalidatePath("/transactions")
+  revalidatePath("/")
+  redirect("/credit-cards?saved=repayment-recorded")
 }

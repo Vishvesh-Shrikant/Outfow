@@ -8,7 +8,7 @@ import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitl
 import { db } from "@/lib/db"
 import { requireAuthenticatedContext } from "@/lib/services/auth.service"
 import { formatReminderTime, listRecurringWorkspace } from "@/lib/services/recurring.service"
-import { fromDbDate } from "@/lib/timezone"
+import { fromDbDate, localDateStartUtc, localMonthKey, monthStartStr } from "@/lib/timezone"
 import { formatINR } from "@/lib/utils"
 
 const FREQ_LABELS: Record<RecurrenceFrequency, string> = {
@@ -48,6 +48,10 @@ export default async function RecurringPage({
     ? workspace.schedules.find(s => s.id === query.edit && s.status !== "CANCELLED") ?? null
     : null
 
+  const curMonth = localMonthKey(ctx.timezone)
+  const monthStartUtc = localDateStartUtc(monthStartStr(curMonth), ctx.timezone)
+  const savingsAccounts = accounts.filter(a => a.type === "SAVINGS")
+
   const actionableOccurrences = [
     ...workspace.overdueOccurrences,
     ...workspace.dueTodayOccurrences,
@@ -57,13 +61,59 @@ export default async function RecurringPage({
   return (
       <div className="space-y-6">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">Recurring Commitments &amp; Occurrences</h1>
-          <p className="text-sm text-[var(--muted)] mt-1">
-            Track subscriptions, rent, utilities, and SIP autopays. Occurrences become actual ledger debits only when you explicitly confirm them.
+          <h1 className="text-2xl font-bold tracking-tight">Recurring Payments &amp; Reminders</h1>
+          <p className="text-sm font-normal text-[var(--muted)] mt-1">
+            Manage scheduled bill payments, subscriptions, SIPs, and permanent monthly account reconciliation reminders.
           </p>
         </div>
 
         <StatusBanner saved={query.saved} error={query.error} />
+
+        {savingsAccounts.length > 0 && (
+          <Card className="border-[var(--primary)]/40 bg-[var(--surface-elevated)]/60">
+            <CardHeader className="pb-2">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <CardTitle className="text-base font-semibold flex items-center gap-2">
+                  <CalendarClock className="h-4 w-4 text-[var(--primary)]" />
+                  Savings Account Monthly Opening Balance &amp; Reconciliation
+                </CardTitle>
+                <Badge tone="primary">Permanent · 1st of Every Month</Badge>
+              </div>
+              <CardDescription className="text-xs font-normal">
+                Scheduled automatically on the 1st of every month for all active savings accounts to update the monthly opening balance and reconcile with your bank statement.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="divide-y divide-[var(--border)]">
+              {savingsAccounts.map(sav => {
+                const reconciledThisMonth =
+                  sav.lastReconciledAt !== null && sav.lastReconciledAt >= monthStartUtc
+                const openingUpdatedThisMonth =
+                  sav.openingBalanceDate !== null && sav.openingBalanceDate >= monthStartUtc
+                const upToDate = reconciledThisMonth && openingUpdatedThisMonth
+                return (
+                  <div key={sav.id} className="py-2.5 first:pt-0 last:pb-0 flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-sm font-semibold text-[var(--text)]">{sav.name}</span>
+                        <Badge tone={upToDate ? "credit" : "delta"}>
+                          {upToDate ? `Completed for ${curMonth}` : `Due for ${curMonth}`}
+                        </Badge>
+                      </div>
+                      <p className="text-xs font-normal text-[var(--muted)] m-0 mt-0.5 tabular-nums">
+                        Purpose: Update {curMonth} opening balance &amp; reconcile recorded ledger balance
+                      </p>
+                    </div>
+                    <Button asChild size="sm" variant={upToDate ? "secondary" : "default"}>
+                      <Link href={`/accounts/${sav.id}`}>
+                        {upToDate ? "View Account" : "Update & Reconcile →"}
+                      </Link>
+                    </Button>
+                  </div>
+                )
+              })}
+            </CardContent>
+          </Card>
+        )}
 
         {actionableOccurrences.length > 0 && (
           <Card className="border-[var(--primary)]/40">
@@ -82,7 +132,10 @@ export default async function RecurringPage({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <div className="flex items-center gap-2 flex-wrap">
-                        <strong className="text-sm">{occ.paymentName}</strong>
+                        <strong className="text-sm font-semibold">{occ.paymentName}</strong>
+                        <Badge tone="neutral">
+                          {occ.fundName ? "Investment SIP Payment" : "Scheduled Bill / Autopay"}
+                        </Badge>
                         {occ.derivedState === "OVERDUE" ? (
                           <Badge tone="debit">
                             <AlertTriangle className="h-3 w-3" />
@@ -93,10 +146,13 @@ export default async function RecurringPage({
                         ) : (
                           <Badge tone="primary">Upcoming ({occ.dueStr})</Badge>
                         )}
-                        {occ.fundName && <Badge tone="neutral">{occ.fundName}</Badge>}
+                        {occ.fundName && <Badge tone="primary">{occ.fundName}</Badge>}
                       </div>
-                      <span className="text-xs text-[var(--muted)] block mt-0.5">
-                        Expected {formatINR(occ.expectedAmount)} · {occ.account.name} ·{" "}
+                      <span className="text-xs font-normal text-[var(--muted)] block mt-1 tabular-nums">
+                        {occ.derivedState === "OVERDUE"
+                          ? "Action required: confirm payment or skip"
+                          : "Action: confirm when paid"}{" "}
+                        · Expected {formatINR(occ.expectedAmount)} from {occ.account.name} ·{" "}
                         {occ.category.name} / {occ.subcategory.name}
                       </span>
                     </div>
@@ -355,10 +411,15 @@ export default async function RecurringPage({
                         <Badge tone="neutral">{FREQ_LABELS[schedule.frequency]}</Badge>
                         {schedule.fundName && <Badge tone="primary">{schedule.fundName}</Badge>}
                       </div>
-                      <CardDescription>
-                        {formatINR(schedule.amount)} · {schedule.account.name} · {schedule.category.name} /{" "}
-                        {schedule.subcategory.name} · Anchor day {anchorDay} · Reminder{" "}
-                        {formatReminderTime(schedule.reminderTime)} ({schedule.reminderLeadDays}d lead)
+                      <CardDescription className="text-xs font-normal tabular-nums">
+                        {schedule.fundName ? "Investment SIP schedule" : "Recurring payment schedule"} ·{" "}
+                        {formatINR(schedule.amount)} from {schedule.account.name} ({schedule.category.name} /{" "}
+                        {schedule.subcategory.name}) · Day {anchorDay} · Reminder at{" "}
+                        {formatReminderTime(schedule.reminderTime)} (
+                        {schedule.reminderLeadDays === 0
+                          ? "on due date"
+                          : `${schedule.reminderLeadDays} day${schedule.reminderLeadDays === 1 ? "" : "s"} before due`}
+                        )
                         {schedule.endDate ? ` · Ends ${fromDbDate(schedule.endDate)}` : ""}
                       </CardDescription>
                       {schedule.status === "PAUSED" && (

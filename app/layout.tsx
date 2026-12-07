@@ -11,7 +11,7 @@ const manrope = Manrope({
 })
 
 export const metadata: Metadata = {
-  title: "outflow — Personal Finance & Cash-Flow Tracker",
+  title: "Outflow — Personal Finance & Cash-Flow Tracker",
   description:
     "Production personal finance tracker for cash-flow analytics, hierarchical categories, recurring commitments, SIP contributions, and monthly recaps.",
   icons: {
@@ -26,7 +26,7 @@ export const metadata: Metadata = {
 }
 
 export const viewport: Viewport = {
-  themeColor: "#0c1113",
+  themeColor: "#F8FAFC",
   width: "device-width",
   initialScale: 1,
 }
@@ -35,7 +35,7 @@ export default function RootLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="en" data-theme="dark" className={manrope.variable} suppressHydrationWarning>
+    <html lang="en" data-theme="light" data-scroll-behavior="smooth" className={manrope.variable} suppressHydrationWarning>
       <body className={manrope.className}>
         {children}
         <Pwa />

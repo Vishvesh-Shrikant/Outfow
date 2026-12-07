@@ -1,15 +1,27 @@
 import Link from "next/link"
 import { FinancialAccountType } from "@prisma/client"
-import { Archive, ArchiveRestore, Edit3, ExternalLink, Landmark } from "lucide-react"
-import { archiveAccount, saveAccount } from "@/app/actions"
+import {
+  AlertTriangle,
+  Archive,
+  ArchiveRestore,
+  ArrowLeftRight,
+  CheckCircle2,
+  Edit3,
+  ExternalLink,
+  Landmark,
+  RefreshCw,
+  Scale,
+} from "lucide-react"
+import { archiveAccount, rebuildAccountBalancesAction, saveAccount } from "@/app/actions"
 import { IdempotencyInput } from "@/components/idempotency-input"
 import { StatusBanner } from "@/components/status-banner"
 import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/primitives"
-import { listAccountsWithCashFlow } from "@/lib/services/accounts.service"
+import { getLiquidAndLiabilityTotals, listAccountsWithCashFlow } from "@/lib/services/accounts.service"
 import { requireAuthenticatedContext } from "@/lib/services/auth.service"
+import { formatLocalDate, localDateStartUtc, localMonthKey, localToday, monthStartStr } from "@/lib/timezone"
 import { formatINR } from "@/lib/utils"
 
-const ACCOUNT_TYPE_LABELS: Record<FinancialAccountType, string> = {
+const REGULAR_ACCOUNT_TYPE_LABELS: Record<Exclude<FinancialAccountType, "CREDIT_CARD">, string> = {
   SAVINGS: "Savings Account",
   CURRENT: "Current Account",
   CASH: "Cash",
@@ -24,21 +36,107 @@ export default async function AccountsPage({
 }) {
   const ctx = await requireAuthenticatedContext()
   const query = await searchParams
-  const accounts = await listAccountsWithCashFlow(ctx.userId)
+  const [allAccounts, totals] = await Promise.all([
+    listAccountsWithCashFlow(ctx.userId),
+    getLiquidAndLiabilityTotals(ctx.userId),
+  ])
+  const accounts = allAccounts.filter(a => a.type !== "CREDIT_CARD")
   const editing = query.edit ? accounts.find(a => a.id === query.edit) ?? null : null
+  const todayStr = localToday(ctx.timezone)
+  const curMonth = localMonthKey(ctx.timezone)
+  const monthStartUtc = localDateStartUtc(monthStartStr(curMonth), ctx.timezone)
+  const activeSavings = accounts.filter(a => a.type === "SAVINGS" && !a.archivedAt)
 
   return (
       <div className="space-y-6">
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
-            <h1 className="text-2xl font-bold tracking-tight">Financial Accounts</h1>
+            <h1 className="text-2xl font-bold tracking-tight">Financial Accounts &amp; Balances</h1>
             <p className="text-sm text-[var(--muted)] mt-1">
-              Manage savings, current, cash, wallet, and investment accounts. Figures reflect recorded cash flow, not live bank balances.
+              Manage bank, cash, wallet, investment, and credit card accounts. Recorded balances are ledger-derived; reconcile against bank statements to verify.
             </p>
           </div>
+          <form action={rebuildAccountBalancesAction}>
+            <Button type="submit" variant="secondary" size="sm">
+              <RefreshCw className="h-3.5 w-3.5" />
+              Rebuild Derived Balances
+            </Button>
+          </form>
         </div>
 
         <StatusBanner saved={query.saved} error={query.error} />
+
+        {activeSavings.length > 0 && (
+          <Card className="border-[var(--primary)]/35 bg-[var(--surface-elevated)]/60">
+            <CardHeader className="pb-2">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <CardTitle className="text-sm font-semibold">
+                  Permanent Monthly Reminder · 1st of Every Month (Savings Accounts)
+                </CardTitle>
+                <Badge tone="primary">Recurring 1st-of-Month</Badge>
+              </div>
+              <CardDescription>
+                Verify each savings account&apos;s monthly opening balance and reconcile against your bank statement for {curMonth}.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {activeSavings.map(sav => {
+                const reconciledThisMonth =
+                  sav.lastReconciledAt !== null && sav.lastReconciledAt >= monthStartUtc
+                const openingUpdatedThisMonth =
+                  sav.openingBalanceDate !== null && sav.openingBalanceDate >= monthStartUtc
+                const upToDate = reconciledThisMonth && openingUpdatedThisMonth
+                return (
+                  <div
+                    key={sav.id}
+                    className="flex items-center justify-between gap-3 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-semibold text-[var(--text)] m-0 truncate">{sav.name}</p>
+                      <p className="text-[var(--muted)] m-0 mt-0.5 tabular-nums">
+                        {upToDate
+                          ? `Verified & reconciled for ${curMonth}`
+                          : `Action due: Update ${curMonth} opening balance & reconcile`}
+                      </p>
+                    </div>
+                    <Button asChild size="sm" variant={upToDate ? "secondary" : "default"}>
+                      <Link href={`/accounts/${sav.id}`}>
+                        {upToDate ? "Review" : "Update & Reconcile →"}
+                      </Link>
+                    </Button>
+                  </div>
+                )
+              })}
+            </CardContent>
+          </Card>
+        )}
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <Card>
+            <CardHeader className="pb-1">
+              <CardDescription>Total Recorded Liquid Balance</CardDescription>
+              <CardTitle className="text-xl font-bold tabular-nums text-[var(--credit)]">
+                {formatINR(totals.totalLiquidBalance)}
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="text-xs text-[var(--muted)]">
+              Across active liquid accounts (excludes credit cards &amp; investments)
+            </CardContent>
+          </Card>
+          <Card>
+            <CardHeader className="pb-1">
+              <CardDescription>Credit Card Outstanding</CardDescription>
+              <CardTitle className="text-xl font-bold tabular-nums text-[var(--debit)]">
+                {formatINR(totals.totalCreditCardOutstanding)}
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="text-xs text-[var(--muted)]">
+              <Link href="/credit-cards" className="text-[var(--primary)] hover:underline">
+                Manage credit cards →
+              </Link>
+            </CardContent>
+          </Card>
+        </div>
 
         <Card>
           <CardHeader>
@@ -64,7 +162,7 @@ export default async function AccountsPage({
               <label className="field">
                 Account Type
                 <select name="type" defaultValue={editing?.type ?? "SAVINGS"}>
-                  {Object.entries(ACCOUNT_TYPE_LABELS).map(([value, label]) => (
+                  {Object.entries(REGULAR_ACCOUNT_TYPE_LABELS).map(([value, label]) => (
                     <option key={value} value={value}>
                       {label}
                     </option>
@@ -80,18 +178,47 @@ export default async function AccountsPage({
                   placeholder="e.g. HDFC Bank, Zerodha"
                 />
               </label>
-              <label className="field">
-                Last 4 Digits (optional)
-                <input
-                  name="lastFourDigits"
-                  maxLength={4}
-                  pattern="[0-9]{4}"
-                  inputMode="numeric"
-                  defaultValue={editing?.lastFourDigits ?? ""}
-                  placeholder="4821"
-                />
-              </label>
-              <div className="flex items-center gap-2">
+                <label className="field">
+                  Last 4 Digits (optional)
+                  <input
+                    name="lastFourDigits"
+                    maxLength={4}
+                    pattern="[0-9]{4}"
+                    inputMode="numeric"
+                    defaultValue={editing?.lastFourDigits ?? ""}
+                    placeholder="4821"
+                  />
+                </label>
+                {!editing && (
+                  <>
+                    <label className="field">
+                      Opening Balance (optional)
+                      <input
+                        name="openingBalance"
+                        inputMode="decimal"
+                        placeholder="0.00"
+                      />
+                    </label>
+                    <label className="field">
+                      Opening Balance Date
+                      <input
+                        name="openingBalanceDate"
+                        type="date"
+                        defaultValue={todayStr}
+                      />
+                    </label>
+                  </>
+                )}
+                <label className="inline-flex items-center gap-2 text-xs text-[var(--muted)] cursor-pointer pb-2">
+                  <input
+                    type="checkbox"
+                    name="isLiquid"
+                    defaultChecked={editing ? editing.isLiquid : true}
+                    className="min-h-0 h-4 w-4"
+                  />
+                  Include in Liquid Balance
+                </label>
+                <div className="flex items-center gap-2">
                 <Button type="submit" className="flex-1">
                   {editing ? "Save Changes" : "Add Account"}
                 </Button>
@@ -126,8 +253,14 @@ export default async function AccountsPage({
                       <div className="flex items-center gap-2 flex-wrap">
                         <CardTitle>{acc.name}</CardTitle>
                         <Badge tone={isArchived ? "neutral" : "primary"}>
-                          {ACCOUNT_TYPE_LABELS[acc.type]}
+                          {REGULAR_ACCOUNT_TYPE_LABELS[acc.type as Exclude<FinancialAccountType, "CREDIT_CARD">] ?? acc.type}
                         </Badge>
+                        {acc.isBalanceInitialized ? (
+                          <Badge tone="credit">Balance Initialised</Badge>
+                        ) : (
+                          <Badge tone="delta">Uninitialised / Estimated</Badge>
+                        )}
+                        {!acc.isLiquid && <Badge tone="neutral">Non-liquid</Badge>}
                         {isArchived && <Badge tone="debit">Archived</Badge>}
                       </div>
                       <CardDescription className="mt-1">
@@ -136,13 +269,34 @@ export default async function AccountsPage({
                           acc.lastFourDigits ? `•••• ${acc.lastFourDigits}` : null,
                           acc.currency,
                           `${acc._count.transactions} posted txns`,
+                          acc.lastReconciledAt
+                            ? `Reconciled ${formatLocalDate(acc.lastReconciledAt, ctx.timezone)}`
+                            : "Not reconciled yet",
                         ]
                           .filter(Boolean)
                           .join(" · ")}
                       </CardDescription>
                     </div>
+                    <div className="text-right shrink-0 tabular-nums">
+                      <span className="text-[11px] text-[var(--muted)] block">
+                        {acc.type === "CREDIT_CARD" ? "Ledger Balance" : "Recorded Balance"}
+                      </span>
+                      <strong
+                        className={`text-lg font-bold ${
+                          acc.isNegativeAsset ? "text-[var(--debit)]" : "text-[var(--text)]"
+                        }`}
+                      >
+                        {formatINR(acc.presentBalance)}
+                      </strong>
+                    </div>
                   </CardHeader>
                   <CardContent className="space-y-4">
+                    {acc.isNegativeAsset && (
+                      <div className="flex items-center gap-2 rounded-lg border border-[var(--debit)]/40 bg-[var(--debit-bg)] px-3 py-2 text-xs text-[var(--debit)]">
+                        <AlertTriangle className="h-4 w-4 shrink-0" />
+                        <span>Recorded asset balance is negative. Verify opening balance or missing credits.</span>
+                      </div>
+                    )}
                     <div className="grid grid-cols-3 gap-2 rounded-lg bg-[var(--surface-elevated)] p-3 text-xs tabular-nums">
                       <div>
                         <span className="text-[var(--muted)] block">Recorded Credits</span>
@@ -165,6 +319,18 @@ export default async function AccountsPage({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
+                      <Button asChild size="sm">
+                        <Link href={`/accounts/${acc.id}`}>
+                          <Scale className="h-3.5 w-3.5" />
+                          Details &amp; Reconcile
+                        </Link>
+                      </Button>
+                      <Button asChild variant="secondary" size="sm">
+                        <Link href={`/transactions?from=${acc.id}`}>
+                          <ArrowLeftRight className="h-3.5 w-3.5" />
+                          Transfer
+                        </Link>
+                      </Button>
                       <Button asChild variant="secondary" size="sm">
                         <Link href={`/transactions?account=${acc.id}`}>
                           <ExternalLink className="h-3.5 w-3.5" />

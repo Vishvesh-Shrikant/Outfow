@@ -36,6 +36,7 @@ async function computeMonthSnapshotFromSummaries(
     where: {
       userId,
       monthStart,
+      classification: { in: ["INCOME", "EXPENSE", "EXPENSE_REFUND"] },
       category: { excludeFromCashFlow: false },
     },
     include: {
@@ -52,7 +53,7 @@ async function computeMonthSnapshotFromSummaries(
 
   for (const r of rows) {
     txCount += r.transactionCount
-    if (r.type === "CREDIT") {
+    if (r.classification === "INCOME") {
       totalCredits = totalCredits.plus(r.totalAmount)
       const cur = creditMap.get(r.categoryId) ?? {
         name: r.category.name,
@@ -62,13 +63,14 @@ async function computeMonthSnapshotFromSummaries(
       cur.amount = cur.amount.plus(r.totalAmount)
       creditMap.set(r.categoryId, cur)
     } else {
-      totalDebits = totalDebits.plus(r.totalAmount)
+      const signedAmt = r.classification === "EXPENSE_REFUND" ? r.totalAmount.negated() : r.totalAmount
+      totalDebits = totalDebits.plus(signedAmt)
       const cur = debitMap.get(r.categoryId) ?? {
         name: r.category.name,
         color: r.category.color ?? "#EF4444",
         amount: new Prisma.Decimal(0),
       }
-      cur.amount = cur.amount.plus(r.totalAmount)
+      cur.amount = cur.amount.plus(signedAmt)
       debitMap.set(r.categoryId, cur)
     }
   }

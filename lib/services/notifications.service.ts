@@ -1,5 +1,5 @@
 import crypto from "node:crypto"
-import { NotificationAttemptOutcome, NotificationPrivacy } from "@prisma/client"
+import { NotificationAttemptOutcome, NotificationPrivacy, NotificationType } from "@prisma/client"
 import * as webpush from "web-push"
 import { db } from "../db"
 import { fromDbDate } from "../timezone"
@@ -113,13 +113,16 @@ export async function listUserPushDevices(userId: string) {
 }
 
 function buildPushPayload(params: {
-  type: "PAYMENT_DUE" | "PAYMENT_OVERDUE" | "MONTHLY_RECAP"
+  type: NotificationType
   privacy: NotificationPrivacy
   paymentName?: string | null
   expectedAmount?: string | null
   dueDateStr?: string | null
   recapMonthKey?: string | null
   recapDelta?: string | null
+  cardName?: string | null
+  accountName?: string | null
+  accountId?: string | null
 }) {
   if (params.type === "MONTHLY_RECAP") {
     const monthText = params.recapMonthKey ?? "last month"
@@ -137,23 +140,64 @@ function buildPushPayload(params: {
     }
   }
 
+  if (params.type === "CREDIT_CARD_PAYMENT_DUE" || params.type === "CREDIT_CARD_PAYMENT_OVERDUE") {
+    const isOverdue = params.type === "CREDIT_CARD_PAYMENT_OVERDUE"
+    const card = params.cardName ?? "Credit Card"
+    const due = params.dueDateStr ?? "soon"
+    const body =
+      params.privacy === "GENERIC"
+        ? isOverdue
+          ? "You have an overdue credit card statement."
+          : "You have an upcoming credit card payment due."
+        : params.privacy === "HIDE_AMOUNTS"
+          ? isOverdue
+            ? `${card} statement (due ${due}) is overdue.`
+            : `${card} statement is due on ${due}.`
+          : isOverdue
+            ? `${card} (${params.expectedAmount ? formatINR(params.expectedAmount) : ""}) was due on ${due}.`
+            : `${card} (${params.expectedAmount ? formatINR(params.expectedAmount) : ""}) is due on ${due}.`
+    return {
+      title: isOverdue ? "Credit Card Payment Overdue" : "Credit Card Payment Due",
+      body,
+      url: "/credit-cards",
+      tag: `cc-${params.type.toLowerCase()}-${due}`,
+    }
+  }
+
+  if (params.type === "SAVINGS_RECONCILIATION_DUE") {
+    const acc = params.accountName ?? "Savings Account"
+    return {
+      title: `Monthly Opening Balance & Reconciliation: ${acc}`,
+      body:
+        params.privacy === "GENERIC"
+          ? "1st-of-month reminder: Update your savings opening balance and reconcile your account."
+          : `1st-of-month reminder for ${acc}: Verify your monthly opening balance and reconcile against your bank statement.`,
+      url: params.accountId ? `/accounts/${params.accountId}` : "/accounts",
+      tag: `savings-reconcile-${params.accountId ?? "all"}`,
+    }
+  }
+
   const isOverdue = params.type === "PAYMENT_OVERDUE"
-  const title = isOverdue ? "Payment Overdue" : "Upcoming Payment Reminder"
+  const title = isOverdue
+    ? `Overdue Payment Action Required: ${params.paymentName ?? "Scheduled Payment"}`
+    : `Upcoming Payment Reminder: ${params.paymentName ?? "Scheduled Payment"}`
   const name = params.paymentName ?? "Scheduled payment"
   const due = params.dueDateStr ?? "soon"
 
   let body: string
   if (params.privacy === "GENERIC") {
     body = isOverdue
-      ? "You have an overdue recurring commitment awaiting confirmation."
-      : "You have a scheduled commitment due soon."
+      ? "You have an overdue recurring payment awaiting confirmation in Outflow."
+      : "You have an upcoming scheduled payment due soon."
   } else if (params.privacy === "HIDE_AMOUNTS") {
-    body = isOverdue ? `${name} (due ${due}) is overdue.` : `${name} is due on ${due}.`
+    body = isOverdue
+      ? `${name} (due ${due}) is overdue — tap to confirm payment or skip.`
+      : `${name} is due on ${due} — tap to review or confirm.`
   } else {
     const amt = params.expectedAmount ? formatINR(params.expectedAmount) : ""
     body = isOverdue
-      ? `${name} (${amt}) was due on ${due}. Tap to confirm or skip.`
-      : `${name} (${amt}) is due on ${due}.`
+      ? `${name} (${amt}) was due on ${due}. Tap to confirm payment or skip.`
+      : `${name} (${amt}) is due on ${due}. Tap to confirm when paid.`
   }
 
   return {
@@ -227,6 +271,10 @@ export async function processReadyNotificationBatch(batchSize = 25) {
       user: { include: { preferences: true } },
       paymentOccurrence: { include: { recurringPayment: { select: { status: true } } } },
       monthlyRecap: true,
+      creditCardStatement: {
+        include: { creditCardProfile: { include: { account: { select: { name: true } } } } },
+      },
+      financialAccount: { select: { id: true, name: true } },
     },
   })
 
@@ -256,10 +304,23 @@ export async function processReadyNotificationBatch(batchSize = 25) {
       type: job.type,
       privacy,
       paymentName: job.paymentOccurrence?.paymentName,
-      expectedAmount: job.paymentOccurrence?.expectedAmount.toFixed(2),
-      dueDateStr: job.paymentOccurrence ? fromDbDate(job.paymentOccurrence.dueDate) : null,
+      expectedAmount:
+        job.paymentOccurrence?.expectedAmount.toFixed(2) ??
+        (job.creditCardStatement
+          ? job.creditCardStatement.statementAmount
+              .minus(job.creditCardStatement.paidAmount)
+              .toFixed(2)
+          : null),
+      dueDateStr: job.paymentOccurrence
+        ? fromDbDate(job.paymentOccurrence.dueDate)
+        : job.creditCardStatement
+          ? fromDbDate(job.creditCardStatement.dueDate)
+          : null,
       recapMonthKey: recapSnap?.monthKey,
       recapDelta: recapSnap?.cashFlowDelta,
+      cardName: job.creditCardStatement?.creditCardProfile.account.name,
+      accountName: job.financialAccount?.name,
+      accountId: job.financialAccount?.id,
     })
 
     const nextAttemptNumber = job.attemptCount + 1

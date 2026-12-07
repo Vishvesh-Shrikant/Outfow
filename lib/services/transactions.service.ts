@@ -1,4 +1,5 @@
-import { Prisma, TransactionSource, TransactionType } from "@prisma/client"
+import { Prisma, TransactionClassification, TransactionSource, TransactionType } from "@prisma/client"
+import { resolveTransactionClassification } from "../classification"
 import { db } from "../db"
 import { runSerializableMutation, type TxClient } from "../idempotency"
 import { localDateStartUtc, localDateTimeToUtc, addDaysStr } from "../timezone"
@@ -43,6 +44,7 @@ export interface TransactionFilterInput {
   categoryId?: string
   subcategoryId?: string
   source?: TransactionSource
+  classification?: TransactionClassification
   fundName?: string
   onlyInvestments?: boolean
   startDate?: string // YYYY-MM-DD in user's timezone
@@ -141,6 +143,7 @@ export async function queryTransactionsPage(input: TransactionFilterInput) {
     ...(input.categoryId ? { categoryId: input.categoryId } : {}),
     ...(input.subcategoryId ? { subcategoryId: input.subcategoryId } : {}),
     ...(input.source ? { source: input.source } : {}),
+    ...(input.classification ? { classification: input.classification } : {}),
     ...(input.fundName ? { fundName: input.fundName } : input.onlyInvestments ? { fundName: { not: null } } : {}),
     ...(Object.keys(dateFilter).length ? { transactionDate: dateFilter } : {}),
     ...(Object.keys(amountFilter).length ? { amount: amountFilter } : {}),
@@ -155,6 +158,7 @@ export async function queryTransactionsPage(input: TransactionFilterInput) {
       id: true,
       type: true,
       source: true,
+      classification: true,
       amount: true,
       description: true,
       fundName: true,
@@ -169,6 +173,18 @@ export async function queryTransactionsPage(input: TransactionFilterInput) {
       account: { select: { id: true, name: true, type: true } },
       category: { select: { id: true, name: true, color: true, icon: true, excludeFromCashFlow: true, requiresFundName: true } },
       subcategory: { select: { id: true, name: true } },
+      debitTransfer: {
+        select: {
+          id: true,
+          destinationAccount: { select: { id: true, name: true, type: true } },
+        },
+      },
+      creditTransfer: {
+        select: {
+          id: true,
+          sourceAccount: { select: { id: true, name: true, type: true } },
+        },
+      },
     },
   })
 
@@ -234,6 +250,8 @@ async function resolveActiveReferences(
     categoryId: cat.id,
     subcategoryId: subcategory.id,
     fundName: cleanFund,
+    excludeFromCashFlow: cat.excludeFromCashFlow,
+    requiresFundName: cat.requiresFundName,
   }
 }
 
@@ -247,6 +265,7 @@ export async function createManualTransaction(params: {
   dateStr: string // YYYY-MM-DD in user's timezone
   description?: string | null
   fundName?: string | null
+  classification?: TransactionClassification | null
   idempotencyKey?: string | null
 }) {
   return runSerializableMutation({
@@ -261,6 +280,7 @@ export async function createManualTransaction(params: {
       dateStr: params.dateStr,
       description: params.description ?? "",
       fundName: params.fundName ?? "",
+      classification: params.classification ?? "",
     },
     work: async tx => {
       const refs = await resolveActiveReferences(
@@ -272,6 +292,13 @@ export async function createManualTransaction(params: {
         params.fundName
       )
       const txDate = localDateTimeToUtc(params.dateStr, "12:00:00", params.timezone)
+      const classification = resolveTransactionClassification({
+        type: params.type,
+        source: "MANUAL",
+        excludeFromCashFlow: refs.excludeFromCashFlow,
+        requiresFundName: refs.requiresFundName,
+        requestedClassification: params.classification,
+      })
 
       const created = await tx.transaction.create({
         data: {
@@ -281,6 +308,7 @@ export async function createManualTransaction(params: {
           subcategoryId: refs.subcategoryId,
           type: params.type,
           source: "MANUAL",
+          classification,
           amount: new Prisma.Decimal(params.amount),
           description: params.description?.trim() || null,
           fundName: refs.fundName,
@@ -308,6 +336,7 @@ export async function updateTransactionRecord(params: {
   dateStr: string
   description?: string | null
   fundName?: string | null
+  classification?: TransactionClassification | null
   idempotencyKey?: string | null
 }) {
   return runSerializableMutation({
@@ -321,6 +350,12 @@ export async function updateTransactionRecord(params: {
       })
       if (!existing) throw new Error("Transaction not found.")
       if (existing.voidedAt) throw new Error("Voided transactions are immutable.")
+      if (existing.source === "TRANSFER") {
+        throw new Error("Transfer legs cannot be edited independently. Edit the transfer instead.")
+      }
+      if (existing.source === "RECONCILIATION_ADJUSTMENT") {
+        throw new Error("Reconciliation adjustments cannot be edited directly.")
+      }
       if (existing.version !== params.expectedVersion) {
         throw new Prisma.PrismaClientKnownRequestError("Concurrent modification detected", {
           code: "P2034",
@@ -345,6 +380,14 @@ export async function updateTransactionRecord(params: {
         }
       )
 
+      const classification = resolveTransactionClassification({
+        type: params.type,
+        source: existing.source,
+        excludeFromCashFlow: refs.excludeFromCashFlow,
+        requiresFundName: refs.requiresFundName,
+        requestedClassification: params.classification,
+      })
+
       const updated = await tx.transaction.update({
         where: { id: existing.id, userId: params.userId, version: params.expectedVersion },
         data: {
@@ -352,6 +395,7 @@ export async function updateTransactionRecord(params: {
           categoryId: refs.categoryId,
           subcategoryId: refs.subcategoryId,
           type: params.type,
+          classification,
           amount: new Prisma.Decimal(params.amount),
           description: params.description?.trim() || null,
           fundName: refs.fundName,
@@ -395,6 +439,9 @@ export async function voidTransactionRecord(params: {
         },
       })
       if (!existing) throw new Error("Transaction not found.")
+      if (existing.source === "TRANSFER") {
+        throw new Error("Transfer legs cannot be voided independently. Void the transfer instead.")
+      }
 
       // Section 7 Voiding Workflow: If already voided, return existing result idempotently.
       if (existing.voidedAt) {
@@ -449,6 +496,20 @@ export async function getTransactionWithAuditTrail(userId: string, transactionId
       category: { select: { id: true, name: true, color: true } },
       subcategory: { select: { id: true, name: true } },
       paymentOccurrence: { select: { id: true, dueDate: true, paymentName: true, status: true } },
+      debitTransfer: {
+        select: {
+          id: true,
+          sourceAccount: { select: { id: true, name: true } },
+          destinationAccount: { select: { id: true, name: true } },
+        },
+      },
+      creditTransfer: {
+        select: {
+          id: true,
+          sourceAccount: { select: { id: true, name: true } },
+          destinationAccount: { select: { id: true, name: true } },
+        },
+      },
       audits: { orderBy: { transactionVersion: "desc" } },
     },
   })
