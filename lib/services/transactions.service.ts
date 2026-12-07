@@ -1,5 +1,9 @@
 import { Prisma, TransactionClassification, TransactionSource, TransactionType } from "@prisma/client"
 import { resolveTransactionClassification } from "../classification"
+import {
+  applyInvestmentContributionTx,
+  reverseOrAdjustInvestmentTransactionTx,
+} from "./investment-activity.service"
 import { db } from "../db"
 import { runSerializableMutation, type TxClient } from "../idempotency"
 import { localDateStartUtc, localDateTimeToUtc, addDaysStr } from "../timezone"
@@ -170,6 +174,7 @@ export async function queryTransactionsPage(input: TransactionFilterInput) {
       categoryId: true,
       subcategoryId: true,
       paymentOccurrenceId: true,
+      investmentId: true,
       account: { select: { id: true, name: true, type: true } },
       category: { select: { id: true, name: true, color: true, icon: true, excludeFromCashFlow: true, requiresFundName: true } },
       subcategory: { select: { id: true, name: true } },
@@ -265,6 +270,8 @@ export async function createManualTransaction(params: {
   dateStr: string // YYYY-MM-DD in user's timezone
   description?: string | null
   fundName?: string | null
+  investmentId?: string | null
+  actualInvestedAmount?: string | null
   classification?: TransactionClassification | null
   idempotencyKey?: string | null
 }) {
@@ -280,6 +287,7 @@ export async function createManualTransaction(params: {
       dateStr: params.dateStr,
       description: params.description ?? "",
       fundName: params.fundName ?? "",
+      investmentId: params.investmentId ?? "",
       classification: params.classification ?? "",
     },
     work: async tx => {
@@ -291,6 +299,11 @@ export async function createManualTransaction(params: {
         params.subcategoryId,
         params.fundName
       )
+      if (params.investmentId) {
+        await tx.investment.findUniqueOrThrow({
+          where: { userId_id: { userId: params.userId, id: params.investmentId } },
+        })
+      }
       const txDate = localDateTimeToUtc(params.dateStr, "12:00:00", params.timezone)
       const classification = resolveTransactionClassification({
         type: params.type,
@@ -306,6 +319,7 @@ export async function createManualTransaction(params: {
           accountId: refs.accountId,
           categoryId: refs.categoryId,
           subcategoryId: refs.subcategoryId,
+          investmentId: params.investmentId || null,
           type: params.type,
           source: "MANUAL",
           classification,
@@ -315,6 +329,21 @@ export async function createManualTransaction(params: {
           transactionDate: txDate,
         },
       })
+
+      if (params.investmentId && params.type === "DEBIT") {
+        const investedAmt = params.actualInvestedAmount?.trim()
+          ? new Prisma.Decimal(params.actualInvestedAmount.trim())
+          : new Prisma.Decimal(params.amount)
+        await applyInvestmentContributionTx(tx, {
+          userId: params.userId,
+          timezone: params.timezone,
+          investmentId: params.investmentId,
+          transactionId: created.id,
+          eventType: "LUMP_SUM_CONTRIBUTION",
+          actualInvestedAmount: investedAmt,
+          effectiveDateStr: params.dateStr,
+        })
+      }
 
       return {
         resultReference: created.id,
@@ -336,6 +365,7 @@ export async function updateTransactionRecord(params: {
   dateStr: string
   description?: string | null
   fundName?: string | null
+  investmentId?: string | null
   classification?: TransactionClassification | null
   idempotencyKey?: string | null
 }) {
@@ -388,12 +418,22 @@ export async function updateTransactionRecord(params: {
         requestedClassification: params.classification,
       })
 
+      const nextInvestmentId =
+        params.investmentId !== undefined ? params.investmentId || null : existing.investmentId
+
+      if (nextInvestmentId && nextInvestmentId !== existing.investmentId) {
+        await tx.investment.findUniqueOrThrow({
+          where: { userId_id: { userId: params.userId, id: nextInvestmentId } },
+        })
+      }
+
       const updated = await tx.transaction.update({
         where: { id: existing.id, userId: params.userId, version: params.expectedVersion },
         data: {
           accountId: refs.accountId,
           categoryId: refs.categoryId,
           subcategoryId: refs.subcategoryId,
+          investmentId: nextInvestmentId,
           type: params.type,
           classification,
           amount: new Prisma.Decimal(params.amount),
@@ -403,6 +443,20 @@ export async function updateTransactionRecord(params: {
           version: { increment: 1 },
         },
       })
+
+      if (existing.investmentId || nextInvestmentId) {
+        await reverseOrAdjustInvestmentTransactionTx(tx, {
+          userId: params.userId,
+          timezone: params.timezone,
+          transactionId: existing.id,
+          mode: "EDIT",
+          oldInvestmentId: existing.investmentId,
+          newInvestmentId: nextInvestmentId,
+          newAmount: new Prisma.Decimal(params.amount),
+          newDateStr: params.dateStr,
+          newSource: existing.source,
+        })
+      }
 
       return {
         resultReference: updated.id,
@@ -414,10 +468,12 @@ export async function updateTransactionRecord(params: {
 
 export async function voidTransactionRecord(params: {
   userId: string
+  timezone?: string
   id: string
   expectedVersion?: number
   reason: string
   reopenOccurrence?: boolean
+  reopenClosedInvestment?: boolean
   idempotencyKey?: string | null
 }) {
   return runSerializableMutation({
@@ -466,6 +522,17 @@ export async function voidTransactionRecord(params: {
           version: { increment: 1 },
         },
       })
+
+      if (existing.investmentId) {
+        await reverseOrAdjustInvestmentTransactionTx(tx, {
+          userId: params.userId,
+          timezone: params.timezone ?? "Asia/Kolkata",
+          transactionId: existing.id,
+          mode: "VOID",
+          oldInvestmentId: existing.investmentId,
+          reopenClosedInvestment: params.reopenClosedInvestment,
+        })
+      }
 
       // Reconcile linked PaymentOccurrence if applicable and parent schedule is not permanently cancelled
       if (

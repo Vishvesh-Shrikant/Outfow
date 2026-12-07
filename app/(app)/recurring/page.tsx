@@ -26,7 +26,7 @@ export default async function RecurringPage({
   const ctx = await requireAuthenticatedContext()
   const query = await searchParams
 
-  const [accounts, categories, workspace] = await Promise.all([
+  const [accounts, categories, workspace, investments] = await Promise.all([
     db.financialAccount.findMany({
       where: { userId: ctx.userId, archivedAt: null },
       orderBy: { name: "asc" },
@@ -41,6 +41,11 @@ export default async function RecurringPage({
       include: { subcategories: { where: { archivedAt: null }, orderBy: { name: "asc" } } },
     }),
     listRecurringWorkspace(ctx.userId, ctx.timezone),
+    db.investment.findMany({
+      where: { userId: ctx.userId, status: "ACTIVE" },
+      orderBy: { name: "asc" },
+      select: { id: true, name: true },
+    }),
   ])
 
   const ready = accounts.length > 0 && categories.some(c => c.subcategories.length > 0)
@@ -305,6 +310,18 @@ export default async function RecurringPage({
                           </option>
                         ))}
                       </optgroup>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="field">
+                  Link to Investment (if SIP)
+                  <select name="investmentId" defaultValue={editing?.investmentId ?? ""}>
+                    <option value="">None</option>
+                    {investments.map(inv => (
+                      <option key={inv.id} value={inv.id}>
+                        {inv.name}
+                      </option>
                     ))}
                   </select>
                 </label>

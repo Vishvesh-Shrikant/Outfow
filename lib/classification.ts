@@ -52,6 +52,16 @@ export const CLASSIFICATION_SEMANTICS: Record<TransactionClassification, Classif
     affectsLiquidCashFlow: true,
     label: "Investment",
   },
+  INVESTMENT_REDEMPTION: {
+    affectsAccountBalance: true,
+    isRecognisedIncome: false,
+    isRecognisedExpense: false,
+    isExpenseRefund: false,
+    isInvestmentContribution: false,
+    affectsBudgetByDefault: false,
+    affectsLiquidCashFlow: true,
+    label: "Investment Redemption",
+  },
   INTERNAL_TRANSFER: {
     affectsAccountBalance: true,
     isRecognisedIncome: false,
@@ -107,6 +117,9 @@ export function resolveTransactionClassification(params: {
 
   if (params.requestedClassification === "EXPENSE_REFUND" && params.type === "CREDIT") {
     return "EXPENSE_REFUND"
+  }
+  if (params.requestedClassification === "INVESTMENT_REDEMPTION" && params.type === "CREDIT") {
+    return "INVESTMENT_REDEMPTION"
   }
   if (params.excludeFromCashFlow) {
     return "INTERNAL_TRANSFER"

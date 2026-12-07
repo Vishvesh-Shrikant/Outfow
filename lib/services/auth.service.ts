@@ -24,6 +24,7 @@ export interface AuthenticatedContext {
     overdueReminders: boolean
     overdueReminderIntervalDays: number
     monthlyRecapNotifications: boolean
+    investmentValuationReminders: boolean
     notificationPrivacy: NotificationPrivacy
   }
 }
@@ -51,6 +52,7 @@ export const getAuthenticatedContext = cache(async (): Promise<AuthenticatedCont
       overdueReminders: boolean
       overdueReminderIntervalDays: number
       monthlyRecapNotifications: boolean
+      investmentValuationReminders: boolean
       notificationPrivacy: NotificationPrivacy
     } | null
   } | null = null
@@ -80,6 +82,7 @@ export const getAuthenticatedContext = cache(async (): Promise<AuthenticatedCont
     overdueReminders: true,
     overdueReminderIntervalDays: 1,
     monthlyRecapNotifications: true,
+    investmentValuationReminders: true,
     notificationPrivacy: "HIDE_AMOUNTS" as NotificationPrivacy,
   }
 
@@ -152,6 +155,7 @@ export async function registerUser(params: {
               overdueReminders: true,
               overdueReminderIntervalDays: 1,
               monthlyRecapNotifications: true,
+              investmentValuationReminders: true,
               notificationPrivacy: "HIDE_AMOUNTS",
             },
           },
@@ -179,6 +183,7 @@ export async function updateProfileAndPreferences(
     overdueReminders: boolean
     overdueReminderIntervalDays: number
     monthlyRecapNotifications: boolean
+    investmentValuationReminders?: boolean
     notificationPrivacy: NotificationPrivacy
   }
 ) {
@@ -204,6 +209,7 @@ export async function updateProfileAndPreferences(
         overdueReminders: input.overdueReminders,
         overdueReminderIntervalDays: input.overdueReminderIntervalDays,
         monthlyRecapNotifications: input.monthlyRecapNotifications,
+        investmentValuationReminders: input.investmentValuationReminders ?? true,
         notificationPrivacy: input.notificationPrivacy,
       },
       update: {
@@ -213,6 +219,9 @@ export async function updateProfileAndPreferences(
         overdueReminders: input.overdueReminders,
         overdueReminderIntervalDays: input.overdueReminderIntervalDays,
         monthlyRecapNotifications: input.monthlyRecapNotifications,
+        ...(input.investmentValuationReminders !== undefined
+          ? { investmentValuationReminders: input.investmentValuationReminders }
+          : {}),
         notificationPrivacy: input.notificationPrivacy,
       },
     })
@@ -236,6 +245,12 @@ export async function deleteUserAccountAtomically(userId: string, confirmEmail: 
 
       await tx.notificationJob.deleteMany({ where: { userId } })
       await tx.pushSubscription.deleteMany({ where: { userId } })
+      await tx.investmentValuationReminder.deleteMany({ where: { userId } })
+      await tx.monthlyValuationState.deleteMany({ where: { userId } })
+      await tx.netWorthSnapshot.deleteMany({ where: { userId } })
+      await tx.liabilityValuation.deleteMany({ where: { userId } })
+      await tx.liability.deleteMany({ where: { userId } })
+      await tx.investmentValuation.deleteMany({ where: { userId } })
       await tx.budgetNotification.deleteMany({ where: { userId } })
       await tx.budgetPeriod.deleteMany({ where: { userId } })
       await tx.budget.deleteMany({ where: { userId } })
@@ -250,9 +265,11 @@ export async function deleteUserAccountAtomically(userId: string, confirmEmail: 
       await tx.transactionAudit.deleteMany({ where: { userId } })
       await tx.monthlyFinancialSummary.deleteMany({ where: { userId } })
       await tx.monthlyRecap.deleteMany({ where: { userId } })
+      await tx.investmentTransactionDetail.deleteMany({ where: { userId } })
       await tx.transaction.deleteMany({ where: { userId } })
       await tx.paymentOccurrence.deleteMany({ where: { userId } })
       await tx.recurringPayment.deleteMany({ where: { userId } })
+      await tx.investment.deleteMany({ where: { userId } })
       await tx.subcategory.deleteMany({ where: { userId } })
       await tx.category.deleteMany({ where: { userId } })
       await tx.financialAccount.deleteMany({ where: { userId } })

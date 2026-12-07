@@ -75,6 +75,41 @@ export function RecapPopupModal({
             </div>
           </div>
 
+          {snapshot.netWorthSummary && (
+            <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-elevated)] p-3.5 text-xs space-y-2 tabular-nums">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold uppercase tracking-wide text-[var(--muted)]">
+                  Net Worth &amp; Portfolio Snapshot
+                </span>
+                <Badge tone={snapshot.netWorthSummary.completenessStatus === "COMPLETE" ? "credit" : "delta"}>
+                  {snapshot.netWorthSummary.completenessStatus}
+                </Badge>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                <div>
+                  <span className="text-[var(--muted)] block">Closing Net Worth</span>
+                  <strong>{formatINR(snapshot.netWorthSummary.closingNetWorth)}</strong>
+                </div>
+                <div>
+                  <span className="text-[var(--muted)] block">Net Worth Change</span>
+                  <strong>
+                    {snapshot.netWorthSummary.monthlyNetWorthChange
+                      ? formatINR(snapshot.netWorthSummary.monthlyNetWorthChange, { signed: true })
+                      : "—"}
+                  </strong>
+                </div>
+                <div>
+                  <span className="text-[var(--muted)] block">Portfolio Value</span>
+                  <strong>{formatINR(snapshot.netWorthSummary.closingPortfolioValue)}</strong>
+                </div>
+                <div>
+                  <span className="text-[var(--muted)] block">Month Contributions</span>
+                  <strong>{formatINR(snapshot.netWorthSummary.investmentContributions)}</strong>
+                </div>
+              </div>
+            </div>
+          )}
+
           {snapshot.debitByCategory.length > 0 && (
             <div>
               <h3 className="text-xs font-semibold uppercase tracking-wide text-[var(--muted)] mb-2">

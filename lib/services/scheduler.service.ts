@@ -1,6 +1,8 @@
 import { db } from "../db"
-import { addDaysStr, fromDbDate, localDateStartUtc, localDateTimeToUtc, localMonthKey, localToday, monthStartStr, shiftMonth, toDbDate } from "../timezone"
+import { addDaysStr, formatLocalDate, fromDbDate, localDateStartUtc, localDateTimeToUtc, localMonthKey, localToday, monthStartStr, shiftMonth, toDbDate } from "../timezone"
 import { computeBillingCycleDates, generateCreditCardStatement } from "./credit-cards.service"
+import { ensureMonthlyValuationState } from "./monthly-valuation.service"
+import { recomputeNetWorthSnapshotForMonth } from "./net-worth.service"
 import { processReadyNotificationBatch } from "./notifications.service"
 import { ensureOrSyncMonthlyRecap } from "./recaps.service"
 import { formatReminderTime, materializeScheduleOccurrencesTx } from "./recurring.service"
@@ -81,6 +83,90 @@ export async function runScheduledBatchProcessing(opts?: { batchLimit?: number }
         skipDuplicates: true,
       })
       jobsEnqueued += created.count
+    }
+
+    // 2b. V2.1: Recompute previous-month NetWorthSnapshot & enqueue monthly valuation reminder
+    const [activeInvCount, activeLiabCount] = await Promise.all([
+      db.investment.count({ where: { userId: user.id, status: "ACTIVE" } }),
+      db.liability.count({ where: { userId: user.id, status: "ACTIVE" } }),
+    ])
+    if (activeInvCount > 0 || activeLiabCount > 0) {
+      await recomputeNetWorthSnapshotForMonth(user.id, user.timezone, prevMonth)
+      if (user.preferences?.investmentValuationReminders ?? true) {
+        const valState = await ensureMonthlyValuationState(user.id, prevMonth)
+        if (
+          (valState.status === "PENDING" || valState.status === "PARTIAL") &&
+          user.pushSubscriptions.length > 0
+        ) {
+          const resVal = await db.notificationJob.createMany({
+            data: user.pushSubscriptions.map(sub => ({
+              userId: user.id,
+              pushSubscriptionId: sub.id,
+              monthlyValuationStateId: valState.id,
+              type: "INVESTMENT_VALUATION_DUE" as const,
+              status: "PENDING" as const,
+              idempotencyKey: `INV_VAL_DUE:${valState.id}:${sub.id}`,
+              scheduledAt: now,
+              nextAttemptAt: now,
+            })),
+            skipDuplicates: true,
+          })
+          jobsEnqueued += resVal.count
+        }
+      }
+    }
+  }
+
+  // 2c. V2.2: Enqueue due contribution-driven investment valuation reminders (day after SIP/lump-sum)
+  const dueInvReminders = await db.investmentValuationReminder.findMany({
+    where: {
+      status: { in: ["PENDING", "ALLOTMENT_PENDING", "POSTPONED"] },
+      dueDate: { lte: lookaheadUtcDate },
+      investment: { status: "ACTIVE" },
+    },
+    include: {
+      user: {
+        include: {
+          preferences: true,
+          pushSubscriptions: { where: { revokedAt: null } },
+        },
+      },
+    },
+    orderBy: [{ dueDate: "asc" }, { id: "asc" }],
+    take: limit,
+  })
+
+  for (const rem of dueInvReminders) {
+    const subs = rem.user.pushSubscriptions
+    if (subs.length === 0) continue
+    if (!(rem.user.preferences?.investmentValuationReminders ?? true)) continue
+
+    const tz = rem.user.timezone
+    const todayStr = localToday(tz, now)
+    const dueStr = fromDbDate(rem.dueDate)
+    if (dueStr > todayStr) continue
+    if (rem.postponedUntil && fromDbDate(rem.postponedUntil) > todayStr) continue
+    if (rem.lastNotifiedAt && formatLocalDate(rem.lastNotifiedAt, tz) === todayStr) continue
+
+    const resRem = await db.notificationJob.createMany({
+      data: subs.map(sub => ({
+        userId: rem.userId,
+        pushSubscriptionId: sub.id,
+        investmentValuationReminderId: rem.id,
+        type: "INVESTMENT_CONTRIBUTION_VALUATION_DUE" as const,
+        status: "PENDING" as const,
+        idempotencyKey: `INV_CONTRIB_VAL:${rem.id}:${sub.id}:${todayStr}`,
+        scheduledAt: now,
+        nextAttemptAt: now,
+      })),
+      skipDuplicates: true,
+    })
+    if (resRem.count > 0) {
+      jobsEnqueued += resRem.count
+      await db.investmentValuationReminder.update({
+        where: { id: rem.id },
+        data: { lastNotifiedAt: now },
+      })
     }
   }
 

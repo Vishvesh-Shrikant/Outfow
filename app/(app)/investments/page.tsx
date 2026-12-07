@@ -1,11 +1,28 @@
 import Link from "next/link"
-import { ExternalLink, TrendingUp } from "lucide-react"
-import { saveTransaction } from "@/app/actions"
+import { InvestmentType } from "@prisma/client"
+import { AlertTriangle, Archive, ArchiveRestore, Edit3, ExternalLink, Plus, TrendingUp } from "lucide-react"
+import {
+  linkInvestmentContributionAction,
+  saveInvestmentAction,
+  saveTransaction,
+  transitionInvestmentAction,
+  updateInvestmentValuationAction,
+} from "@/app/actions"
+import {
+  PortfolioAllocationDonutChart,
+  PortfolioHistoryLineChart,
+} from "@/components/charts/wealth-charts"
 import { IdempotencyInput } from "@/components/idempotency-input"
+import { MonthlyValuationModal } from "@/components/monthly-valuation-modal"
 import { StatusBanner } from "@/components/status-banner"
 import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/primitives"
 import { db } from "@/lib/db"
 import { requireAuthenticatedContext } from "@/lib/services/auth.service"
+import {
+  getInvestmentsPortfolioWorkspace,
+  INVESTMENT_TYPE_LABELS,
+} from "@/lib/services/investments.service"
+import { getMonthlyValuationPopupData } from "@/lib/services/monthly-valuation.service"
 import { catchUpUserRecurringSchedules } from "@/lib/services/recurring.service"
 import { queryTransactionsPage } from "@/lib/services/transactions.service"
 import { formatLocalDate, fromDbDate, localToday } from "@/lib/timezone"
@@ -19,10 +36,11 @@ export default async function InvestmentsPage({
   const ctx = await requireAuthenticatedContext()
   const query = await searchParams
   const todayStr = localToday(ctx.timezone)
+  const period = query.period || "LAST_6_MONTHS"
 
   await catchUpUserRecurringSchedules(ctx.userId, ctx.timezone)
 
-  const [accounts, investmentCategories, sipOccurrences, distinctFunds, historyPage] =
+  const [accounts, investmentCategories, sipOccurrences, distinctFunds, historyPage, portfolio, popupData] =
     await Promise.all([
       db.financialAccount.findMany({
         where: { userId: ctx.userId, archivedAt: null },
@@ -67,6 +85,8 @@ export default async function InvestmentsPage({
         cursor: query.cursor || null,
         limit: 20,
       }),
+      getInvestmentsPortfolioWorkspace(ctx.userId, ctx.timezone, { period }),
+      getMonthlyValuationPopupData(ctx.userId, ctx.timezone, { forceLoad: true }),
     ])
 
   const ready =
@@ -77,252 +97,706 @@ export default async function InvestmentsPage({
     if (query[k]) filterParams[k] = query[k]!
   }
 
+  const editingInv = query.editInv
+    ? portfolio.items.find(i => i.id === query.editInv) ?? null
+    : null
+
+  const filteredInvestments = portfolio.items.filter(item => {
+    if (query.invType && item.investmentType !== query.invType) return false
+    if (query.invStatus && item.status !== query.invStatus) return false
+    if (query.valStatus === "STALE" && !item.isStaleForCurrentMonth && !item.hasContributionsSinceLastValuation) {
+      return false
+    }
+    return true
+  })
+
+  const activeInvestments = portfolio.items.filter(i => i.status === "ACTIVE")
+  const { summary } = portfolio
+  const gainIsNeg = summary.unrealisedGainLoss?.startsWith("-") ?? false
+  const moChangeIsNeg = summary.monthlyValueChange.startsWith("-")
+
   return (
-      <div className="space-y-6">
-        <div className="flex flex-wrap items-end justify-between gap-4">
-          <div>
-            <h1 className="text-2xl font-bold tracking-tight">Investments &amp; SIP Contributions</h1>
-            <p className="text-sm text-[var(--muted)] mt-1">
-              Track mutual fund SIPs, stock/FD/PPF/NPS contributions, and period totals. Live NAV, XIRR, and portfolio valuation are handled externally on MFCentral.
-            </p>
-          </div>
-          <Button asChild>
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight">Investments, Valuations &amp; SIPs</h1>
+          <p className="text-sm text-[var(--muted)] mt-1">
+            Register individual holdings, maintain manual market valuations, and track SIP contributions without creating cash-flow side effects.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {popupData && <MonthlyValuationModal data={popupData} autoOpen={false} triggerLabel="Monthly Valuation Update" />}
+          <Button asChild variant="secondary" size="sm">
             <a href="https://www.mfcentral.com/" target="_blank" rel="noreferrer">
               Open MFCentral
-              <ExternalLink className="h-4 w-4" />
+              <ExternalLink className="h-3.5 w-3.5" />
             </a>
           </Button>
         </div>
+      </div>
 
-        <StatusBanner saved={query.saved} error={query.error} />
+      <StatusBanner saved={query.saved} error={query.error} />
 
+      <Card>
+        <CardContent className="pt-4">
+          <details open className="group">
+            <summary className="cursor-pointer list-none flex items-center justify-between text-sm font-semibold text-[var(--text)]">
+              <span>How to navigate Investments &amp; Valuations</span>
+              <span className="text-xs font-normal text-[var(--muted)] group-open:hidden">Show guide</span>
+              <span className="text-xs font-normal text-[var(--muted)] hidden group-open:inline">Hide guide</span>
+            </summary>
+            <ol className="mt-3 grid grid-cols-1 md:grid-cols-2 gap-2.5 text-xs text-[var(--muted)]">
+              <li className="rounded-lg border border-[var(--border)] bg-[var(--surface-2)] p-2.5">
+                <strong className="text-[var(--text)] block mb-0.5">1. Register individual holdings</strong>
+                Use <strong>Add / Edit Investment</strong> below to add Mutual Funds, Stocks, FDs, PPF, Gold, or other assets with their current market value and optional cost basis.
+              </li>
+              <li className="rounded-lg border border-[var(--border)] bg-[var(--surface-2)] p-2.5">
+                <strong className="text-[var(--text)] block mb-0.5">2. Update valuations monthly</strong>
+                Click <strong>Monthly Valuation Update</strong> at the top right (or update a single holding in the list) to record new market values without creating cash-flow transactions.
+              </li>
+              <li className="rounded-lg border border-[var(--border)] bg-[var(--surface-2)] p-2.5">
+                <strong className="text-[var(--text)] block mb-0.5">3. Link contributions &amp; SIPs</strong>
+                Log manual contributions or confirm pending SIPs and link them to a holding so investment inflows stay tied to the right fund.
+              </li>
+              <li className="rounded-lg border border-[var(--border)] bg-[var(--surface-2)] p-2.5">
+                <strong className="text-[var(--text)] block mb-0.5">4. View fund charts &amp; Net Worth</strong>
+                Click <strong>Details</strong> on any holding to see its value line graph over months and years, or visit{" "}
+                <Link href="/net-worth" className="text-[var(--primary)] underline">Net Worth</Link> to view overall wealth.
+              </li>
+            </ol>
+          </details>
+        </CardContent>
+      </Card>
+
+      {/* 1. Portfolio Overview */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 tabular-nums">
         <Card>
-          <CardHeader className="flex flex-row items-center justify-between">
-              <div>
-                <CardTitle>Upcoming &amp; Overdue SIP Commitments</CardTitle>
-                <CardDescription>
-                  Active recurring investment schedules awaiting confirmation.
-                </CardDescription>
-              </div>
-              <Button asChild variant="secondary" size="sm">
-                <Link href="/recurring">Manage SIP Schedules →</Link>
-              </Button>
-            </CardHeader>
-            <CardContent>
-              {sipOccurrences.length === 0 ? (
-                <p className="text-xs text-[var(--muted)]">No pending SIP occurrences right now.</p>
-              ) : (
-                <ul className="divide-y divide-[var(--border)] text-xs">
-                  {sipOccurrences.map(occ => {
-                    const dueStr = fromDbDate(occ.dueDate)
-                    const isOverdue = dueStr < todayStr
-                    return (
-                      <li key={occ.id} className="py-2 flex items-center justify-between gap-2">
-                        <div>
-                          <span className="font-semibold">{occ.fundName || occ.paymentName}</span>
-                          <span className="text-[var(--muted)] block">
-                            Due {dueStr} · {occ.account.name}
-                          </span>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <Badge tone={isOverdue ? "debit" : dueStr === todayStr ? "delta" : "primary"}>
-                            {isOverdue ? "Overdue" : dueStr === todayStr ? "Due Today" : "Upcoming"}
-                          </Badge>
-                          <strong className="tabular-nums">{formatINR(occ.expectedAmount)}</strong>
-                          <Button asChild variant="secondary" size="sm">
-                            <Link href="/recurring">Confirm</Link>
-                          </Button>
-                        </div>
-                      </li>
-                    )
-                  })}
-                </ul>
+          <CardHeader className="pb-1">
+            <CardDescription>
+              {summary.hasEstimatedPortfolioValue
+                ? "Estimated Current Value"
+                : "Total Portfolio Value"}
+            </CardDescription>
+            <CardTitle className="text-2xl font-bold text-[var(--credit)]">
+              {formatINR(
+                summary.hasEstimatedPortfolioValue
+                  ? summary.totalEstimatedPortfolioValue
+                  : summary.totalPortfolioValue
               )}
-            </CardContent>
-          </Card>
-
-        <Card>
-          <CardHeader>
-            <CardTitle>Log Manual Investment Contribution</CardTitle>
+            </CardTitle>
           </CardHeader>
-          <CardContent>
-            {!ready ? (
-              <p className="text-sm text-[var(--muted)]">
-                Configure an active <Link href="/accounts" className="text-[var(--primary)] underline">account</Link> and an{" "}
-                <Link href="/categories" className="text-[var(--primary)] underline">Investments category</Link> first.
-              </p>
-            ) : (
-              <form action={saveTransaction} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end">
-                <IdempotencyInput />
-                <input type="hidden" name="type" value="DEBIT" />
-                <input type="hidden" name="returnTo" value="/investments" />
-
-                <label className="field lg:col-span-2">
-                  Fund / Instrument Name
-                  <input
-                    name="fundName"
-                    required
-                    maxLength={150}
-                    placeholder="e.g. UTI Nifty 50 Index Fund"
-                  />
-                </label>
-
-                <label className="field">
-                  Amount (INR)
-                  <input
-                    name="amount"
-                    inputMode="decimal"
-                    required
-                    pattern="[0-9]{1,12}([.][0-9]{1,2})?"
-                    placeholder="10000.00"
-                  />
-                </label>
-
-                <label className="field">
-                  Account
-                  <select name="accountId" required>
-                    <option value="">Select account</option>
-                    {accounts.map(a => (
-                      <option key={a.id} value={a.id}>
-                        {a.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-
-                <label className="field">
-                  Asset Subcategory
-                  <select name="subcategoryId" required>
-                    {investmentCategories.map(cat => (
-                      <optgroup key={cat.id} label={cat.name}>
-                        {cat.subcategories.map(sub => (
-                          <option key={sub.id} value={sub.id}>
-                            {sub.name}
-                          </option>
-                        ))}
-                      </optgroup>
-                    ))}
-                  </select>
-                </label>
-
-                <label className="field">
-                  Date
-                  <input name="date" type="date" required defaultValue={todayStr} />
-                </label>
-
-                <label className="field sm:col-span-2 lg:col-span-4">
-                  Note / Description (optional)
-                  <input name="description" maxLength={500} placeholder="Monthly SIP or lump-sum top-up" />
-                </label>
-
-                <div className="sm:col-span-2">
-                  <Button type="submit" className="w-full">
-                    <TrendingUp className="h-4 w-4" />
-                    Record Contribution
-                  </Button>
-                </div>
-              </form>
-            )}
+          <CardContent className="text-xs text-[var(--muted)]">
+            {summary.hasEstimatedPortfolioValue
+              ? `Confirmed: ${formatINR(summary.totalPortfolioValue)} · ${summary.pendingValuationCount} awaiting update`
+              : `${summary.activeCount} active · Last valued ${summary.latestValuationDateStr ?? "—"}`}
           </CardContent>
         </Card>
 
         <Card>
-          <CardHeader>
-            <CardTitle>Historical Investment Contributions</CardTitle>
+          <CardHeader className="pb-1">
+            <CardDescription>Total Current Cost Basis</CardDescription>
+            <CardTitle className="text-2xl font-bold">{formatINR(summary.totalKnownCostBasis)}</CardTitle>
           </CardHeader>
-            <CardContent className="space-y-4">
-              <form method="GET" action="/investments" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 items-end">
-                <label className="field">
-                  Fund Filter
-                  <select name="fund" defaultValue={query.fund ?? ""}>
-                    <option value="">All funds</option>
-                    {distinctFunds.map(f => (
-                      <option key={f.fundName!} value={f.fundName!}>
-                        {f.fundName}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="field">
-                  Account
-                  <select name="account" defaultValue={query.account ?? ""}>
-                    <option value="">All accounts</option>
-                    {accounts.map(a => (
-                      <option key={a.id} value={a.id}>
-                        {a.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="field">
-                  From Date
-                  <input name="startDate" type="date" defaultValue={query.startDate ?? ""} />
-                </label>
-                <label className="field">
-                  To Date
-                  <input name="endDate" type="date" defaultValue={query.endDate ?? ""} />
-                </label>
-                <div className="flex items-center gap-2">
-                  <Button type="submit" size="sm">
-                    Filter
-                  </Button>
-                  <Button asChild variant="ghost" size="sm">
-                    <Link href="/investments">Reset</Link>
-                  </Button>
-                </div>
-              </form>
+          <CardContent className="text-xs text-[var(--muted)]">
+            {summary.missingCostBasisCount > 0
+              ? `${summary.missingCostBasisCount} holding(s) missing cost basis`
+              : `Withdrawals (period): ${formatINR(summary.totalWithdrawalsInPeriod)}`}
+          </CardContent>
+        </Card>
 
-              {historyPage.items.length === 0 ? (
-                <p className="py-6 text-center text-xs text-[var(--muted)]">
-                  No investment transactions match your filters.
-                </p>
-              ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-xs border-collapse">
-                    <thead>
-                      <tr className="border-b border-[var(--border)] text-left text-[var(--muted)]">
-                        <th className="py-2 pr-2">Date</th>
-                        <th className="py-2 px-2">Fund</th>
-                        <th className="py-2 px-2">Subcategory</th>
-                        <th className="py-2 px-2">Account</th>
-                        <th className="py-2 pl-2 text-right">Contribution</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[var(--border)]">
-                      {historyPage.items.map(row => (
-                        <tr key={row.id}>
-                          <td className="py-2.5 pr-2 tabular-nums">
-                            {formatLocalDate(row.transactionDate, ctx.timezone)}
-                          </td>
-                          <td className="py-2.5 px-2 font-medium">{row.fundName}</td>
-                          <td className="py-2.5 px-2 text-[var(--muted)]">{row.subcategory.name}</td>
-                          <td className="py-2.5 px-2 text-[var(--muted)]">{row.account.name}</td>
-                          <td className="py-2.5 pl-2 text-right tabular-nums font-semibold">
-                            {formatINR(row.amount)}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+        <Card>
+          <CardHeader className="pb-1">
+            <CardDescription>Unrealised Gain / Loss</CardDescription>
+            <CardTitle
+              className={`text-2xl font-bold ${
+                summary.unrealisedGainLoss === null
+                  ? ""
+                  : gainIsNeg
+                    ? "text-[var(--debit)]"
+                    : "text-[var(--credit)]"
+              }`}
+            >
+              {summary.unrealisedGainLoss !== null
+                ? formatINR(summary.unrealisedGainLoss, { signed: true })
+                : "Unavailable"}
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="text-xs text-[var(--muted)]">
+            {summary.absoluteReturnPct !== null
+              ? `Absolute return: ${Number(summary.absoluteReturnPct) >= 0 ? "+" : ""}${summary.absoluteReturnPct}%`
+              : "Add cost basis to compute return %"}
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader className="pb-1">
+            <CardDescription>Monthly Value Change</CardDescription>
+            <CardTitle
+              className={`text-2xl font-bold ${moChangeIsNeg ? "text-[var(--debit)]" : "text-[var(--credit)]"}`}
+            >
+              {formatINR(summary.monthlyValueChange, { signed: true })}
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="text-xs text-[var(--muted)]">
+            {summary.pendingValuationCount > 0
+              ? `${summary.pendingValuationCount} holding(s) pending valuation`
+              : "All active holdings up-to-date"}
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* 2. Register / Edit Individual Investment */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <Plus className="h-4 w-4 text-[var(--primary)]" />
+            {editingInv ? `Edit Investment: ${editingInv.name}` : "Register Individual Investment"}
+          </CardTitle>
+          <CardDescription>
+            Creates the holding and its initial market valuation atomically without creating a bank transaction.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <form action={saveInvestmentAction} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">
+            <IdempotencyInput />
+            {editingInv && <input type="hidden" name="id" value={editingInv.id} />}
+            <label className="field">
+              Investment Name
+              <input name="name" required maxLength={150} defaultValue={editingInv?.name ?? ""} placeholder="e.g. Parag Parikh Flexi Cap Fund" />
+            </label>
+            <label className="field">
+              Investment Type
+              <select name="investmentType" defaultValue={editingInv?.investmentType ?? "MUTUAL_FUND"}>
+                {Object.entries(INVESTMENT_TYPE_LABELS).map(([val, label]) => (
+                  <option key={val} value={val}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="field">
+              Platform / Institution (optional)
+              <input name="institution" maxLength={100} defaultValue={editingInv?.institution ?? ""} placeholder="e.g. Groww, Zerodha" />
+            </label>
+            {!editingInv && (
+              <>
+                <label className="field">
+                  Current Market Value (INR)
+                  <input name="marketValue" inputMode="decimal" required placeholder="178500.00" />
+                </label>
+                <label className="field">
+                  Cost Basis (optional)
+                  <input name="costBasis" inputMode="decimal" placeholder="150000.00" />
+                </label>
+                <label className="field">
+                  Valuation Date
+                  <input name="valuationDate" type="date" required defaultValue={todayStr} />
+                </label>
+              </>
+            )}
+            <label className="field">
+              Description (optional)
+              <input name="description" maxLength={500} defaultValue={editingInv?.description ?? ""} />
+            </label>
+            <div className="flex items-center gap-2">
+              <Button type="submit" className="flex-1">
+                {editingInv ? "Save Changes" : "Add Investment"}
+              </Button>
+              {editingInv && (
+                <Button asChild variant="secondary">
+                  <Link href="/investments">Cancel</Link>
+                </Button>
               )}
+            </div>
+          </form>
+        </CardContent>
+      </Card>
 
-              {historyPage.nextCursor && (
-                <div className="flex justify-end">
-                  <Button asChild variant="secondary" size="sm">
-                    <Link
-                      href={{
-                        pathname: "/investments",
-                        query: { ...filterParams, cursor: historyPage.nextCursor },
-                      }}
-                    >
-                      Next Page →
-                    </Link>
+      {/* 3. Individual Investments List + Lightweight Filters */}
+      <Card>
+        <CardHeader className="flex flex-row items-center justify-between gap-4 flex-wrap">
+          <div>
+            <CardTitle>Holdings &amp; Manual Valuations ({filteredInvestments.length})</CardTitle>
+            <CardDescription>
+              Update market values or inspect historical valuations per holding.
+            </CardDescription>
+          </div>
+          <form method="GET" action="/investments" className="flex flex-wrap items-center gap-2">
+            <select name="invType" defaultValue={query.invType ?? ""} className="h-8 text-xs">
+              <option value="">All types</option>
+              {Object.entries(INVESTMENT_TYPE_LABELS).map(([val, label]) => (
+                <option key={val} value={val}>{label}</option>
+              ))}
+            </select>
+            <select name="invStatus" defaultValue={query.invStatus ?? ""} className="h-8 text-xs">
+              <option value="">All statuses</option>
+              <option value="ACTIVE">Active</option>
+              <option value="CLOSED">Closed</option>
+              <option value="ARCHIVED">Archived</option>
+            </select>
+            <select name="valStatus" defaultValue={query.valStatus ?? ""} className="h-8 text-xs">
+              <option value="">All valuations</option>
+              <option value="STALE">Needs update / new SIP</option>
+            </select>
+            <Button type="submit" size="sm" variant="secondary">Filter</Button>
+            {(query.invType || query.invStatus || query.valStatus) && (
+              <Button asChild size="sm" variant="ghost">
+                <Link href="/investments">Reset</Link>
+              </Button>
+            )}
+          </form>
+        </CardHeader>
+        <CardContent>
+          {filteredInvestments.length === 0 ? (
+            <p className="text-xs text-[var(--muted)] py-6 text-center">
+              No individual investments registered yet. Add one above to start tracking market valuations.
+            </p>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {filteredInvestments.map(inv => {
+                const isNeg = inv.unrealisedGainLoss?.startsWith("-") ?? false
+                return (
+                  <div
+                    key={inv.id}
+                    className={`rounded-xl border border-[var(--border)] bg-[var(--surface-elevated)] p-4 space-y-3 text-xs ${
+                      inv.status !== "ACTIVE" ? "opacity-75" : ""
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <Link href={`/investments/${inv.id}`} className="text-sm font-semibold hover:text-[var(--primary)] no-underline">
+                            {inv.name}
+                          </Link>
+                          <Badge tone="neutral">{INVESTMENT_TYPE_LABELS[inv.investmentType]}</Badge>
+                          <Badge tone={inv.status === "ACTIVE" ? "credit" : "neutral"}>{inv.status}</Badge>
+                          <Badge
+                            tone={
+                              inv.valuationStatus === "CURRENT"
+                                ? "credit"
+                                : inv.valuationStatus === "UPDATE_REQUIRED" ||
+                                    inv.valuationStatus === "ALLOTMENT_PENDING" ||
+                                    inv.valuationStatus === "ESTIMATED"
+                                  ? "delta"
+                                  : "debit"
+                            }
+                          >
+                            {inv.valuationStatus.replace("_", " ")}
+                          </Badge>
+                        </div>
+                        <span className="text-[var(--muted)] block mt-0.5 tabular-nums">
+                          {inv.institution ? `${inv.institution} · ` : ""}
+                          Valued {inv.latestValuationDateStr ?? "—"}
+                          {inv.currentCostBasis ? ` · Cost ${formatINR(inv.currentCostBasis)}` : " · No cost basis"}
+                        </span>
+                        {(Number(inv.recentContributionsAmount) > 0 || Number(inv.recentWithdrawalsAmount) > 0) && (
+                          <span className="text-[11px] text-[var(--primary)] block mt-0.5 tabular-nums">
+                            {Number(inv.recentContributionsAmount) > 0
+                              ? `+${formatINR(inv.recentContributionsAmount)} contributed`
+                              : ""}
+                            {Number(inv.recentContributionsAmount) > 0 && Number(inv.recentWithdrawalsAmount) > 0
+                              ? " · "
+                              : ""}
+                            {Number(inv.recentWithdrawalsAmount) > 0
+                              ? `-${formatINR(inv.recentWithdrawalsAmount)} withdrawn`
+                              : ""}
+                            {" since last valuation"}
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-right tabular-nums shrink-0">
+                        <strong className="text-base block">
+                          {formatINR(inv.isEstimatedValuation ? inv.estimatedMarketValue : inv.latestMarketValue)}
+                        </strong>
+                        {inv.isEstimatedValuation && (
+                          <span className="text-[11px] text-[var(--muted)] block">
+                            Est. (Confirmed {formatINR(inv.latestMarketValue)})
+                          </span>
+                        )}
+                        {inv.unrealisedGainLoss !== null && (
+                          <span className={isNeg ? "text-[var(--debit)]" : "text-[var(--credit)]"}>
+                            {formatINR(inv.unrealisedGainLoss, { signed: true })}
+                            {inv.absoluteReturnPct !== null ? ` (${inv.absoluteReturnPct}%)` : ""}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    {inv.status === "ACTIVE" && (
+                      <form action={updateInvestmentValuationAction} className="flex flex-wrap items-end gap-2">
+                        <IdempotencyInput />
+                        <input type="hidden" name="investmentId" value={inv.id} />
+                        <input type="hidden" name="returnTo" value="/investments" />
+                        <input
+                          name="marketValue"
+                          inputMode="decimal"
+                          required
+                          defaultValue={inv.latestMarketValue}
+                          className="h-8 text-xs w-28"
+                        />
+                        <input
+                          name="valuationDate"
+                          type="date"
+                          required
+                          defaultValue={todayStr}
+                          className="h-8 text-xs"
+                        />
+                        <label className="inline-flex items-center gap-1 text-[11px] text-[var(--muted)]">
+                          <input type="checkbox" name="allowOverwrite" className="min-h-0 h-3.5 w-3.5" />
+                          Overwrite date
+                        </label>
+                        <Button type="submit" size="sm">Update Value</Button>
+                      </form>
+                    )}
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button asChild size="sm" variant="secondary">
+                        <Link href={`/investments/${inv.id}`}>History &amp; Details</Link>
+                      </Button>
+                      {inv.status === "ACTIVE" && (
+                        <Button asChild size="sm" variant="ghost">
+                          <Link href={`/investments/${inv.id}#withdraw`}>Withdraw</Link>
+                        </Button>
+                      )}
+                      <Button asChild size="sm" variant="ghost">
+                        <Link href={`/investments?editInv=${inv.id}`}>
+                          <Edit3 className="h-3.5 w-3.5" />
+                          Edit
+                        </Link>
+                      </Button>
+                      <form action={transitionInvestmentAction} className="ml-auto">
+                        <input type="hidden" name="investmentId" value={inv.id} />
+                        <input type="hidden" name="action" value={inv.status === "ACTIVE" ? "ARCHIVE" : "ACTIVATE"} />
+                        <Button type="submit" size="sm" variant="ghost">
+                          {inv.status === "ACTIVE" ? (
+                            <>
+                              <Archive className="h-3.5 w-3.5" />
+                              Archive
+                            </>
+                          ) : (
+                            <>
+                              <ArchiveRestore className="h-3.5 w-3.5" />
+                              Restore
+                            </>
+                          )}
+                        </Button>
+                      </form>
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* 4. Portfolio History & Allocation Charts */}
+      {(portfolio.history.length > 0 || portfolio.allocationByType.length > 0) && (
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <Card className="lg:col-span-2">
+            <CardHeader className="flex flex-row items-center justify-between gap-2 flex-wrap">
+              <div>
+                <CardTitle>Portfolio Value History</CardTitle>
+                <CardDescription>Monthly market value vs. known cost basis</CardDescription>
+              </div>
+              <div className="flex items-center gap-1.5">
+                {(
+                  [
+                    ["LAST_3_MONTHS", "3M"],
+                    ["LAST_6_MONTHS", "6M"],
+                    ["LAST_12_MONTHS", "12M"],
+                    ["ALL_TIME", "All"],
+                  ] as const
+                ).map(([val, label]) => (
+                  <Button
+                    key={val}
+                    asChild
+                    size="sm"
+                    variant={period.toUpperCase() === val ? "default" : "secondary"}
+                  >
+                    <Link href={`/investments?period=${val}`}>{label}</Link>
                   </Button>
-                </div>
+                ))}
+              </div>
+            </CardHeader>
+            <CardContent>
+              <PortfolioHistoryLineChart data={portfolio.history} />
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle>Allocation by Type</CardTitle>
+              <CardDescription>Current owned holdings</CardDescription>
+            </CardHeader>
+            <CardContent>
+              {portfolio.allocationByType.length === 0 ? (
+                <p className="text-xs text-[var(--muted)] py-8 text-center">No valued holdings yet.</p>
+              ) : (
+                <PortfolioAllocationDonutChart data={portfolio.allocationByType} />
               )}
             </CardContent>
           </Card>
-      </div>
+        </div>
+      )}
+
+      {/* 5. Preserved SIP Commitments & Contributions */}
+      <Card>
+        <CardHeader className="flex flex-row items-center justify-between">
+          <div>
+            <CardTitle>Upcoming &amp; Overdue SIP Commitments</CardTitle>
+            <CardDescription>
+              Active recurring investment schedules awaiting confirmation.
+            </CardDescription>
+          </div>
+          <Button asChild variant="secondary" size="sm">
+            <Link href="/recurring">Manage SIP Schedules →</Link>
+          </Button>
+        </CardHeader>
+        <CardContent>
+          {sipOccurrences.length === 0 ? (
+            <p className="text-xs text-[var(--muted)]">No pending SIP occurrences right now.</p>
+          ) : (
+            <ul className="divide-y divide-[var(--border)] text-xs">
+              {sipOccurrences.map(occ => {
+                const dueStr = fromDbDate(occ.dueDate)
+                const isOverdue = dueStr < todayStr
+                return (
+                  <li key={occ.id} className="py-2 flex items-center justify-between gap-2">
+                    <div>
+                      <span className="font-semibold">{occ.fundName || occ.paymentName}</span>
+                      <span className="text-[var(--muted)] block">
+                        Due {dueStr} · {occ.account.name}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Badge tone={isOverdue ? "debit" : dueStr === todayStr ? "delta" : "primary"}>
+                        {isOverdue ? "Overdue" : dueStr === todayStr ? "Due Today" : "Upcoming"}
+                      </Badge>
+                      <strong className="tabular-nums">{formatINR(occ.expectedAmount)}</strong>
+                      <Button asChild variant="secondary" size="sm">
+                        <Link href="/recurring">Confirm</Link>
+                      </Button>
+                    </div>
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Log Manual Investment Contribution</CardTitle>
+        </CardHeader>
+        <CardContent>
+          {!ready ? (
+            <p className="text-sm text-[var(--muted)]">
+              Configure an active <Link href="/accounts" className="text-[var(--primary)] underline">account</Link> and an{" "}
+              <Link href="/categories" className="text-[var(--primary)] underline">Investments category</Link> first.
+            </p>
+          ) : (
+            <form action={saveTransaction} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end">
+              <IdempotencyInput />
+              <input type="hidden" name="type" value="DEBIT" />
+              <input type="hidden" name="returnTo" value="/investments" />
+
+              <label className="field lg:col-span-2">
+                Fund / Instrument Name
+                <input
+                  name="fundName"
+                  required
+                  maxLength={150}
+                  placeholder="e.g. UTI Nifty 50 Index Fund"
+                />
+              </label>
+
+              <label className="field">
+                Link to Investment (optional)
+                <select name="investmentId" defaultValue="">
+                  <option value="">Unlinked</option>
+                  {activeInvestments.map(i => (
+                    <option key={i.id} value={i.id}>
+                      {i.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="field">
+                Amount (INR)
+                <input
+                  name="amount"
+                  inputMode="decimal"
+                  required
+                  pattern="[0-9]{1,12}([.][0-9]{1,2})?"
+                  placeholder="10000.00"
+                />
+              </label>
+
+              <label className="field">
+                Account
+                <select name="accountId" required>
+                  <option value="">Select account</option>
+                  {accounts.map(a => (
+                    <option key={a.id} value={a.id}>
+                      {a.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="field">
+                Asset Subcategory
+                <select name="subcategoryId" required>
+                  {investmentCategories.map(cat => (
+                    <optgroup key={cat.id} label={cat.name}>
+                      {cat.subcategories.map(sub => (
+                        <option key={sub.id} value={sub.id}>
+                          {sub.name}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ))}
+                </select>
+              </label>
+
+              <label className="field">
+                Date
+                <input name="date" type="date" required defaultValue={todayStr} />
+              </label>
+
+              <label className="field sm:col-span-2 lg:col-span-3">
+                Note / Description (optional)
+                <input name="description" maxLength={500} placeholder="Monthly SIP or lump-sum top-up" />
+              </label>
+
+              <div className="sm:col-span-2">
+                <Button type="submit" className="w-full">
+                  <TrendingUp className="h-4 w-4" />
+                  Record Contribution
+                </Button>
+              </div>
+            </form>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Historical Investment Contributions</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <form method="GET" action="/investments" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 items-end">
+            <label className="field">
+              Fund Filter
+              <select name="fund" defaultValue={query.fund ?? ""}>
+                <option value="">All funds</option>
+                {distinctFunds.map(f => (
+                  <option key={f.fundName!} value={f.fundName!}>
+                    {f.fundName}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="field">
+              Account
+              <select name="account" defaultValue={query.account ?? ""}>
+                <option value="">All accounts</option>
+                {accounts.map(a => (
+                  <option key={a.id} value={a.id}>
+                    {a.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="field">
+              From Date
+              <input name="startDate" type="date" defaultValue={query.startDate ?? ""} />
+            </label>
+            <label className="field">
+              To Date
+              <input name="endDate" type="date" defaultValue={query.endDate ?? ""} />
+            </label>
+            <div className="flex items-center gap-2">
+              <Button type="submit" size="sm">
+                Filter
+              </Button>
+              <Button asChild variant="ghost" size="sm">
+                <Link href="/investments">Reset</Link>
+              </Button>
+            </div>
+          </form>
+
+          {historyPage.items.length === 0 ? (
+            <p className="py-6 text-center text-xs text-[var(--muted)]">
+              No investment transactions match your filters.
+            </p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs border-collapse">
+                <thead>
+                  <tr className="border-b border-[var(--border)] text-left text-[var(--muted)]">
+                    <th className="py-2 pr-2">Date</th>
+                    <th className="py-2 px-2">Fund</th>
+                    <th className="py-2 px-2">Subcategory</th>
+                    <th className="py-2 px-2">Account</th>
+                    <th className="py-2 px-2">Linked Holding</th>
+                    <th className="py-2 pl-2 text-right">Contribution</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--border)]">
+                  {historyPage.items.map(row => (
+                    <tr key={row.id}>
+                      <td className="py-2.5 pr-2 tabular-nums">
+                        {formatLocalDate(row.transactionDate, ctx.timezone)}
+                      </td>
+                      <td className="py-2.5 px-2 font-medium">{row.fundName}</td>
+                      <td className="py-2.5 px-2 text-[var(--muted)]">{row.subcategory.name}</td>
+                      <td className="py-2.5 px-2 text-[var(--muted)]">{row.account.name}</td>
+                      <td className="py-2.5 px-2">
+                        <form action={linkInvestmentContributionAction} className="inline-flex flex-wrap items-center gap-1.5">
+                          <input type="hidden" name="transactionId" value={row.id} />
+                          <select name="investmentId" defaultValue={row.investmentId ?? ""} className="h-7 text-[11px] max-w-[150px]">
+                            <option value="">Unlinked</option>
+                            {portfolio.items.map(i => (
+                              <option key={i.id} value={i.id}>{i.name}</option>
+                            ))}
+                          </select>
+                          <label className="inline-flex items-center gap-1 text-[10px] text-[var(--muted)] cursor-pointer" title="Check to also add this historical amount to investment cost basis">
+                            <input type="checkbox" name="applyCostBasisAdjustment" className="min-h-0 h-3 w-3" />
+                            +Cost basis
+                          </label>
+                          <Button type="submit" size="sm" variant="ghost">Link</Button>
+                        </form>
+                      </td>
+                      <td className="py-2.5 pl-2 text-right tabular-nums font-semibold">
+                        {formatINR(row.amount)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {historyPage.nextCursor && (
+            <div className="flex justify-end">
+              <Button asChild variant="secondary" size="sm">
+                <Link
+                  href={{
+                    pathname: "/investments",
+                    query: { ...filterParams, cursor: historyPage.nextCursor },
+                  }}
+                >
+                  Next Page →
+                </Link>
+              </Button>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+    </div>
   )
 }

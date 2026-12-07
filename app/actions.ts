@@ -5,6 +5,8 @@ import {
   CategoryDirection,
   DashboardPeriod,
   FinancialAccountType,
+  InvestmentType,
+  LiabilityType,
   NotificationPrivacy,
   Prisma,
   RecurrenceFrequency,
@@ -43,6 +45,31 @@ import {
   recordCreditCardRepayment,
   updateCreditCardConfig,
 } from "@/lib/services/credit-cards.service"
+import {
+  createInvestment,
+  linkTransactionToInvestment,
+  transitionInvestmentStatus,
+  updateInvestmentDetails,
+  upsertInvestmentValuation,
+} from "@/lib/services/investments.service"
+import { recordInvestmentWithdrawal } from "@/lib/services/investment-activity.service"
+import {
+  archiveLiability,
+  createLiability,
+  settleLiability,
+  updateLiabilityDetails,
+  upsertLiabilityValuation,
+} from "@/lib/services/liabilities.service"
+import {
+  dismissOrPostponeMonthlyValuation,
+  handleContributionReminderAction,
+  submitMonthlyValuationBatch,
+} from "@/lib/services/monthly-valuation.service"
+import {
+  recomputeAffectedNetWorthSnapshots,
+  recomputeNetWorthSnapshotForMonth,
+  setAccountIncludeInNetWorth,
+} from "@/lib/services/net-worth.service"
 import { revokeUserPushSubscription } from "@/lib/services/notifications.service"
 import { markMonthlyRecapViewed } from "@/lib/services/recaps.service"
 import {
@@ -303,11 +330,17 @@ export async function saveTransaction(formData: FormData) {
         date: isoDateSchema,
         description: z.string().trim().max(500).optional(),
         fundName: z.string().trim().max(150).optional(),
+        investmentId: z.string().trim().optional(),
+        actualInvestedAmount: z.string().trim().optional(),
         idempotencyKey: z.string().trim().max(128).optional(),
       })
       .parse(raw)
 
     const isRefund = parsed.type === "CREDIT" && formData.get("isRefund") === "on"
+    const cleanInvested =
+      parsed.actualInvestedAmount && parsed.actualInvestedAmount.trim() !== ""
+        ? amountSchema.parse(parsed.actualInvestedAmount)
+        : null
 
     if (parsed.id) {
       savedKey = "transaction-updated"
@@ -323,6 +356,7 @@ export async function saveTransaction(formData: FormData) {
         dateStr: parsed.date,
         description: parsed.description || null,
         fundName: parsed.fundName || null,
+        investmentId: parsed.investmentId !== undefined ? parsed.investmentId || null : undefined,
         classification: isRefund ? "EXPENSE_REFUND" : null,
         idempotencyKey: parsed.idempotencyKey || null,
       })
@@ -338,6 +372,8 @@ export async function saveTransaction(formData: FormData) {
         dateStr: parsed.date,
         description: parsed.description || null,
         fundName: parsed.fundName || null,
+        investmentId: parsed.investmentId || null,
+        actualInvestedAmount: cleanInvested,
         classification: isRefund ? "EXPENSE_REFUND" : null,
         idempotencyKey: parsed.idempotencyKey || null,
       })
@@ -368,12 +404,15 @@ export async function voidTransaction(formData: FormData) {
       .parse(raw)
 
     const reopenOccurrence = formData.get("reopenOccurrence") !== "0"
+    const reopenClosedInvestment = formData.get("reopenClosedInvestment") === "on"
     await voidTransactionRecord({
       userId: ctx.userId,
+      timezone: ctx.timezone,
       id: parsed.id,
       expectedVersion: parsed.version,
       reason: parsed.reason,
       reopenOccurrence,
+      reopenClosedInvestment,
       idempotencyKey: parsed.idempotencyKey || null,
     })
   } catch (err) {
@@ -383,6 +422,8 @@ export async function voidTransaction(formData: FormData) {
   revalidatePath("/accounts")
   revalidatePath("/credit-cards")
   revalidatePath("/recurring")
+  revalidatePath("/investments")
+  revalidatePath("/net-worth")
   revalidatePath("/")
   redirect("/transactions?saved=transaction-voided")
 }
@@ -405,6 +446,7 @@ export async function saveRecurring(formData: FormData) {
         date: isoDateSchema.optional(),
         endDate: z.string().trim().optional(),
         fundName: z.string().trim().max(150).optional(),
+        investmentId: z.string().trim().optional(),
         reminderTime: z
           .string()
           .trim()
@@ -430,6 +472,7 @@ export async function saveRecurring(formData: FormData) {
         endDateStr: cleanEnd,
         newAnchorDateStr: parsed.date || null,
         fundName: parsed.fundName || null,
+        investmentId: parsed.investmentId || null,
         reminderTimeStr: parsed.reminderTime || "09:00",
         reminderLeadDays: parsed.reminderLeadDays ?? 1,
       })
@@ -445,6 +488,7 @@ export async function saveRecurring(formData: FormData) {
         startDateStr: isoDateSchema.parse(raw.date),
         endDateStr: cleanEnd,
         fundName: parsed.fundName || null,
+        investmentId: parsed.investmentId || null,
         reminderTimeStr: parsed.reminderTime || "09:00",
         reminderLeadDays: parsed.reminderLeadDays ?? 1,
         idempotencyKey: parsed.idempotencyKey || null,
@@ -497,11 +541,17 @@ export async function manageRecurring(formData: FormData) {
           ? isoDateSchema.parse(raw.actualDate)
           : null
 
+      const actualInvestedAmount =
+        typeof raw.actualInvestedAmount === "string" && raw.actualInvestedAmount.trim()
+          ? amountSchema.parse(raw.actualInvestedAmount)
+          : null
+
       await confirmOccurrencePayment({
         userId: ctx.userId,
         timezone: ctx.timezone,
         occurrenceId: id,
         actualAmount,
+        actualInvestedAmount,
         actualDateStr: actualDate,
         accountIdOverride: typeof raw.accountId === "string" && raw.accountId ? raw.accountId : null,
         description: typeof raw.description === "string" ? raw.description : null,
@@ -562,6 +612,7 @@ export async function saveUserSettings(formData: FormData) {
       overdueReminders: formData.get("overdueReminders") === "on",
       overdueReminderIntervalDays: parsed.overdueReminderIntervalDays,
       monthlyRecapNotifications: formData.get("monthlyRecapNotifications") === "on",
+      investmentValuationReminders: formData.get("investmentValuationReminders") === "on",
       notificationPrivacy: parsed.notificationPrivacy,
     })
   } catch (err) {
@@ -980,6 +1031,438 @@ export async function recordCardRepaymentAction(formData: FormData) {
   revalidatePath("/credit-cards")
   revalidatePath("/accounts")
   revalidatePath("/transactions")
+  revalidatePath("/net-worth")
   revalidatePath("/")
   redirect("/credit-cards?saved=repayment-recorded")
+}
+
+// ---------------- V2.1: Investments, Valuations, Liabilities & Net Worth ----------------
+
+export async function saveInvestmentAction(formData: FormData) {
+  const ctx = await requireAuthenticatedContext()
+  const raw = Object.fromEntries(formData)
+  let savedKey = "investment-created"
+  try {
+    if (raw.id) {
+      savedKey = "investment-updated"
+      const parsed = z
+        .object({
+          id: nonEmptyId,
+          name: z.string().trim().min(1).max(150),
+          investmentType: z.enum(InvestmentType),
+          institution: z.string().trim().max(100).optional(),
+          description: z.string().trim().max(500).optional(),
+        })
+        .parse(raw)
+      await updateInvestmentDetails({
+        userId: ctx.userId,
+        id: parsed.id,
+        name: parsed.name,
+        investmentType: parsed.investmentType,
+        institution: parsed.institution || null,
+        description: parsed.description || null,
+      })
+    } else {
+      const parsed = z
+        .object({
+          name: z.string().trim().min(1).max(150),
+          investmentType: z.enum(InvestmentType),
+          institution: z.string().trim().max(100).optional(),
+          description: z.string().trim().max(500).optional(),
+          costBasis: nonNegativeAmountSchema.optional(),
+          marketValue: nonNegativeAmountSchema,
+          valuationDate: isoDateSchema.optional(),
+          idempotencyKey: z.string().trim().max(128).optional(),
+        })
+        .parse(raw)
+
+      const valDate = parsed.valuationDate || new Date().toISOString().slice(0, 10)
+      await createInvestment({
+        userId: ctx.userId,
+        timezone: ctx.timezone,
+        name: parsed.name,
+        investmentType: parsed.investmentType,
+        institution: parsed.institution || null,
+        description: parsed.description || null,
+        costBasis: parsed.costBasis || null,
+        marketValue: parsed.marketValue,
+        valuationDateStr: parsed.valuationDate || null,
+        idempotencyKey: parsed.idempotencyKey || null,
+      })
+      await recomputeAffectedNetWorthSnapshots(ctx.userId, ctx.timezone, valDate)
+    }
+  } catch (err) {
+    redirect(`/investments?error=${mapActionError(err)}`)
+  }
+  revalidatePath("/investments")
+  revalidatePath("/net-worth")
+  revalidatePath("/")
+  redirect(`/investments?saved=${savedKey}`)
+}
+
+export async function updateInvestmentValuationAction(formData: FormData) {
+  const ctx = await requireAuthenticatedContext()
+  const raw = Object.fromEntries(formData)
+  const returnTo =
+    typeof raw.returnTo === "string" && raw.returnTo.startsWith("/") ? raw.returnTo : "/investments"
+  try {
+    const parsed = z
+      .object({
+        investmentId: nonEmptyId,
+        marketValue: nonNegativeAmountSchema,
+        costBasis: nonNegativeAmountSchema.optional(),
+        valuationDate: isoDateSchema,
+        notes: z.string().trim().max(300).optional(),
+        idempotencyKey: z.string().trim().max(128).optional(),
+      })
+      .parse(raw)
+
+    await upsertInvestmentValuation({
+      userId: ctx.userId,
+      timezone: ctx.timezone,
+      investmentId: parsed.investmentId,
+      marketValue: parsed.marketValue,
+      costBasis: parsed.costBasis || null,
+      valuationDateStr: parsed.valuationDate,
+      notes: parsed.notes || null,
+      allowOverwrite: formData.get("allowOverwrite") === "on",
+      idempotencyKey: parsed.idempotencyKey || null,
+    })
+    await recomputeAffectedNetWorthSnapshots(ctx.userId, ctx.timezone, parsed.valuationDate)
+  } catch (err) {
+    redirect(`${returnTo}?error=${mapActionError(err)}`)
+  }
+  revalidatePath("/investments")
+  revalidatePath("/net-worth")
+  revalidatePath(returnTo)
+  revalidatePath("/")
+  redirect(`${returnTo}?saved=valuation-saved`)
+}
+
+export async function transitionInvestmentAction(formData: FormData) {
+  const ctx = await requireAuthenticatedContext()
+  const raw = Object.fromEntries(formData)
+  try {
+    const parsed = z
+      .object({
+        investmentId: nonEmptyId,
+        action: z.enum(["CLOSE", "ARCHIVE", "ACTIVATE"]),
+        closedAt: z.string().trim().optional(),
+      })
+      .parse(raw)
+
+    await transitionInvestmentStatus({
+      userId: ctx.userId,
+      timezone: ctx.timezone,
+      investmentId: parsed.investmentId,
+      action: parsed.action,
+      closedAtDateStr:
+        parsed.closedAt && /^\d{4}-\d{2}-\d{2}$/.test(parsed.closedAt) ? parsed.closedAt : null,
+    })
+  } catch (err) {
+    redirect(`/investments?error=${mapActionError(err)}`)
+  }
+  revalidatePath("/investments")
+  revalidatePath("/net-worth")
+  revalidatePath("/")
+  redirect("/investments?saved=investment-updated")
+}
+
+export async function linkInvestmentContributionAction(formData: FormData) {
+  const ctx = await requireAuthenticatedContext()
+  const raw = Object.fromEntries(formData)
+  try {
+    const parsed = z
+      .object({
+        transactionId: nonEmptyId,
+        investmentId: z.string().trim().optional(),
+      })
+      .parse(raw)
+    await linkTransactionToInvestment({
+      userId: ctx.userId,
+      timezone: ctx.timezone,
+      transactionId: parsed.transactionId,
+      investmentId: parsed.investmentId || null,
+      applyCostBasisAdjustment: formData.get("applyCostBasisAdjustment") === "on",
+    })
+  } catch (err) {
+    redirect(`/investments?error=${mapActionError(err)}`)
+  }
+  revalidatePath("/investments")
+  revalidatePath("/net-worth")
+  redirect("/investments?saved=contribution-linked")
+}
+
+export async function recordInvestmentWithdrawalAction(formData: FormData) {
+  const ctx = await requireAuthenticatedContext()
+  const raw = Object.fromEntries(formData)
+  const returnTo =
+    typeof raw.returnTo === "string" && raw.returnTo.startsWith("/investments")
+      ? raw.returnTo
+      : "/investments"
+  try {
+    const parsed = z
+      .object({
+        investmentId: nonEmptyId,
+        destinationAccountId: nonEmptyId,
+        withdrawalAmount: amountSchema,
+        actualReceivedAmount: z.string().trim().optional(),
+        withdrawalDate: isoDateSchema,
+        redeemedCostBasis: z.string().trim().optional(),
+        description: z.string().trim().max(500).optional(),
+        idempotencyKey: z.string().trim().max(128).optional(),
+      })
+      .parse(raw)
+
+    const isFullWithdrawal = formData.get("isFullWithdrawal") === "on"
+    const confirmFullWithdrawal = formData.get("confirmFullWithdrawal") === "on"
+    const useProportionalEstimate = formData.get("useProportionalEstimate") === "on"
+
+    await recordInvestmentWithdrawal({
+      userId: ctx.userId,
+      timezone: ctx.timezone,
+      investmentId: parsed.investmentId,
+      destinationAccountId: parsed.destinationAccountId,
+      withdrawalAmount: parsed.withdrawalAmount,
+      actualReceivedAmount: parsed.actualReceivedAmount || null,
+      withdrawalDateStr: parsed.withdrawalDate,
+      isFullWithdrawal,
+      confirmFullWithdrawal,
+      redeemedCostBasis: parsed.redeemedCostBasis || null,
+      useProportionalEstimate,
+      description: parsed.description || null,
+      idempotencyKey: parsed.idempotencyKey || null,
+    })
+
+    await recomputeAffectedNetWorthSnapshots(ctx.userId, ctx.timezone, parsed.withdrawalDate)
+  } catch (err) {
+    redirect(`${returnTo}?error=${mapActionError(err)}`)
+  }
+  revalidatePath("/investments")
+  revalidatePath(returnTo)
+  revalidatePath("/accounts")
+  revalidatePath("/transactions")
+  revalidatePath("/net-worth")
+  revalidatePath("/")
+  redirect(`${returnTo}?saved=investment-withdrawn`)
+}
+
+export async function saveLiabilityAction(formData: FormData) {
+  const ctx = await requireAuthenticatedContext()
+  const raw = Object.fromEntries(formData)
+  let savedKey = "liability-created"
+  try {
+    if (raw.id) {
+      savedKey = "liability-updated"
+      const parsed = z
+        .object({
+          id: nonEmptyId,
+          name: z.string().trim().min(1).max(150),
+          liabilityType: z.enum(LiabilityType),
+          institution: z.string().trim().max(100).optional(),
+          originalPrincipal: nonNegativeAmountSchema.optional(),
+          notes: z.string().trim().max(500).optional(),
+        })
+        .parse(raw)
+      await updateLiabilityDetails({
+        userId: ctx.userId,
+        id: parsed.id,
+        name: parsed.name,
+        liabilityType: parsed.liabilityType,
+        institution: parsed.institution || null,
+        originalPrincipal: parsed.originalPrincipal || null,
+        notes: parsed.notes || null,
+      })
+    } else {
+      const parsed = z
+        .object({
+          name: z.string().trim().min(1).max(150),
+          liabilityType: z.enum(LiabilityType),
+          institution: z.string().trim().max(100).optional(),
+          originalPrincipal: nonNegativeAmountSchema.optional(),
+          outstandingAmount: nonNegativeAmountSchema,
+          valuationDate: isoDateSchema.optional(),
+          notes: z.string().trim().max(500).optional(),
+          idempotencyKey: z.string().trim().max(128).optional(),
+        })
+        .parse(raw)
+      const valDate = parsed.valuationDate || new Date().toISOString().slice(0, 10)
+      await createLiability({
+        userId: ctx.userId,
+        timezone: ctx.timezone,
+        name: parsed.name,
+        liabilityType: parsed.liabilityType,
+        institution: parsed.institution || null,
+        originalPrincipal: parsed.originalPrincipal || null,
+        outstandingAmount: parsed.outstandingAmount,
+        valuationDateStr: parsed.valuationDate || null,
+        notes: parsed.notes || null,
+        idempotencyKey: parsed.idempotencyKey || null,
+      })
+      await recomputeAffectedNetWorthSnapshots(ctx.userId, ctx.timezone, valDate)
+    }
+  } catch (err) {
+    redirect(`/net-worth?error=${mapActionError(err)}`)
+  }
+  revalidatePath("/net-worth")
+  revalidatePath("/")
+  redirect(`/net-worth?saved=${savedKey}`)
+}
+
+export async function updateLiabilityValuationAction(formData: FormData) {
+  const ctx = await requireAuthenticatedContext()
+  const raw = Object.fromEntries(formData)
+  try {
+    const parsed = z
+      .object({
+        liabilityId: nonEmptyId,
+        outstandingAmount: nonNegativeAmountSchema,
+        valuationDate: isoDateSchema,
+        notes: z.string().trim().max(300).optional(),
+        idempotencyKey: z.string().trim().max(128).optional(),
+      })
+      .parse(raw)
+    await upsertLiabilityValuation({
+      userId: ctx.userId,
+      timezone: ctx.timezone,
+      liabilityId: parsed.liabilityId,
+      outstandingAmount: parsed.outstandingAmount,
+      valuationDateStr: parsed.valuationDate,
+      notes: parsed.notes || null,
+      allowOverwrite: formData.get("allowOverwrite") === "on",
+      idempotencyKey: parsed.idempotencyKey || null,
+    })
+    await recomputeAffectedNetWorthSnapshots(ctx.userId, ctx.timezone, parsed.valuationDate)
+  } catch (err) {
+    redirect(`/net-worth?error=${mapActionError(err)}`)
+  }
+  revalidatePath("/net-worth")
+  revalidatePath("/")
+  redirect("/net-worth?saved=liability-updated")
+}
+
+export async function settleLiabilityAction(formData: FormData) {
+  const ctx = await requireAuthenticatedContext()
+  const raw = Object.fromEntries(formData)
+  try {
+    const parsed = z
+      .object({
+        liabilityId: nonEmptyId,
+        settledDate: isoDateSchema.optional(),
+      })
+      .parse(raw)
+    await settleLiability({
+      userId: ctx.userId,
+      timezone: ctx.timezone,
+      liabilityId: parsed.liabilityId,
+      settledDateStr: parsed.settledDate || null,
+    })
+  } catch (err) {
+    redirect(`/net-worth?error=${mapActionError(err)}`)
+  }
+  revalidatePath("/net-worth")
+  revalidatePath("/")
+  redirect("/net-worth?saved=liability-settled")
+}
+
+export async function archiveLiabilityAction(formData: FormData) {
+  const ctx = await requireAuthenticatedContext()
+  try {
+    const liabilityId = nonEmptyId.parse(formData.get("liabilityId"))
+    const restore = formData.get("restore") === "1"
+    await archiveLiability(ctx.userId, liabilityId, restore)
+  } catch (err) {
+    redirect(`/net-worth?error=${mapActionError(err)}`)
+  }
+  revalidatePath("/net-worth")
+  revalidatePath("/")
+  redirect("/net-worth?saved=liability-updated")
+}
+
+export async function setAccountIncludeInNetWorthAction(formData: FormData) {
+  const ctx = await requireAuthenticatedContext()
+  const accountId = nonEmptyId.parse(formData.get("accountId"))
+  const include = formData.get("include") === "1"
+  try {
+    await setAccountIncludeInNetWorth(ctx.userId, accountId, include)
+  } catch (err) {
+    redirect(`/accounts?error=${mapActionError(err)}`)
+  }
+  revalidatePath("/accounts")
+  revalidatePath("/net-worth")
+  revalidatePath("/")
+  redirect("/accounts?saved=account-updated")
+}
+
+export async function recomputeNetWorthSnapshotAction(formData: FormData) {
+  const ctx = await requireAuthenticatedContext()
+  const month = String(formData.get("month") || "")
+  try {
+    const parsedMonth = z.string().trim().regex(/^\d{4}-\d{2}$/).parse(month)
+    await recomputeNetWorthSnapshotForMonth(ctx.userId, ctx.timezone, parsedMonth)
+  } catch (err) {
+    redirect(`/net-worth?error=${mapActionError(err)}`)
+  }
+  revalidatePath("/net-worth")
+  revalidatePath("/")
+  redirect("/net-worth?saved=net-worth-refreshed")
+}
+
+export async function submitMonthlyValuationBatchAction(input: {
+  reportingMonthKey: string
+  investmentUpdates: Array<{
+    investmentId: string
+    marketValue?: string | null
+    confirmUnchanged?: boolean
+    valuationDateStr: string
+  }>
+  liabilityUpdates: Array<{
+    liabilityId: string
+    outstandingAmount?: string | null
+    confirmUnchanged?: boolean
+    valuationDateStr: string
+  }>
+  idempotencyKey?: string | null
+}) {
+  const ctx = await requireAuthenticatedContext()
+  const res = await submitMonthlyValuationBatch({
+    userId: ctx.userId,
+    timezone: ctx.timezone,
+    reportingMonthKey: input.reportingMonthKey,
+    investmentUpdates: input.investmentUpdates,
+    liabilityUpdates: input.liabilityUpdates,
+    idempotencyKey: input.idempotencyKey || null,
+  })
+  revalidatePath("/investments")
+  revalidatePath("/net-worth")
+  revalidatePath("/")
+  return res.response
+}
+
+export async function dismissMonthlyValuationAction(
+  reportingMonthKey: string,
+  action: "POSTPONE" | "SKIP"
+) {
+  const ctx = await requireAuthenticatedContext()
+  await dismissOrPostponeMonthlyValuation({
+    userId: ctx.userId,
+    reportingMonthKey,
+    action,
+  })
+  revalidatePath("/")
+}
+
+export async function contributionValuationReminderAction(
+  reminderId: string,
+  action: "ALLOTMENT_PENDING" | "POSTPONE" | "DISMISS"
+) {
+  const ctx = await requireAuthenticatedContext()
+  await handleContributionReminderAction({
+    userId: ctx.userId,
+    timezone: ctx.timezone,
+    reminderId,
+    action,
+  })
+  revalidatePath("/")
+  revalidatePath("/investments")
 }

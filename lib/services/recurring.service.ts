@@ -1,5 +1,6 @@
 import { Prisma, RecurrenceFrequency } from "@prisma/client"
 import { resolveTransactionClassification } from "../classification"
+import { applyInvestmentContributionTx } from "./investment-activity.service"
 import { db } from "../db"
 import { runSerializableMutation, type TxClient } from "../idempotency"
 import {
@@ -133,6 +134,7 @@ export async function materializeScheduleOccurrencesTx(
       subcategoryId: schedule.subcategoryId,
       paymentName: schedule.name,
       fundName: schedule.fundName,
+      investmentId: schedule.investmentId,
       expectedAmount: schedule.amount,
       dueDate: toDbDate(d),
       status: "PENDING",
@@ -185,6 +187,7 @@ export async function createRecurringSchedule(params: {
   startDateStr: string
   endDateStr?: string | null
   fundName?: string | null
+  investmentId?: string | null
   reminderTimeStr?: string
   reminderLeadDays?: number
   idempotencyKey?: string | null
@@ -225,6 +228,7 @@ export async function createRecurringSchedule(params: {
           recurrenceAnchor: toDbDate(params.startDateStr),
           nextOccurrenceDate: toDbDate(params.startDateStr),
           fundName: refs.fundName,
+          investmentId: params.investmentId || null,
           reminderTime,
           reminderLeadDays: params.reminderLeadDays ?? 1,
         },
@@ -247,6 +251,7 @@ export async function updateRecurringSchedule(params: {
   endDateStr?: string | null
   newAnchorDateStr?: string | null
   fundName?: string | null
+  investmentId?: string | null
   reminderTimeStr?: string
   reminderLeadDays?: number
 }) {
@@ -302,6 +307,7 @@ export async function updateRecurringSchedule(params: {
           recurrenceAnchor: toDbDate(anchorStr),
           nextOccurrenceDate: nextStr ? toDbDate(nextStr) : null,
           fundName: refs.fundName,
+          ...(params.investmentId !== undefined ? { investmentId: params.investmentId || null } : {}),
           reminderTime: params.reminderTimeStr
             ? parseReminderTimeToDate(params.reminderTimeStr)
             : existing.reminderTime,
@@ -634,6 +640,7 @@ export async function confirmOccurrencePayment(params: {
   timezone: string
   occurrenceId: string
   actualAmount?: string | null
+  actualInvestedAmount?: string | null
   actualDateStr?: string | null
   accountIdOverride?: string | null
   description?: string | null
@@ -704,6 +711,8 @@ export async function confirmOccurrencePayment(params: {
         requiresFundName: cat?.requiresFundName,
       })
 
+      const effectiveInvestmentId = occ.investmentId ?? occ.recurringPayment.investmentId
+
       const createdTx = await tx.transaction.create({
         data: {
           userId: params.userId,
@@ -711,6 +720,7 @@ export async function confirmOccurrencePayment(params: {
           categoryId: occ.categoryId,
           subcategoryId: occ.subcategoryId,
           paymentOccurrenceId: occ.id,
+          investmentId: effectiveInvestmentId,
           type: "DEBIT",
           source: "RECURRING_PAYMENT",
           classification,
@@ -720,6 +730,21 @@ export async function confirmOccurrencePayment(params: {
           transactionDate: txTimestamp,
         },
       })
+
+      if (effectiveInvestmentId) {
+        const investedAmt = params.actualInvestedAmount?.trim()
+          ? new Prisma.Decimal(params.actualInvestedAmount.trim())
+          : paidAmount
+        await applyInvestmentContributionTx(tx, {
+          userId: params.userId,
+          timezone: params.timezone,
+          investmentId: effectiveInvestmentId,
+          transactionId: createdTx.id,
+          eventType: "SIP_CONTRIBUTION",
+          actualInvestedAmount: investedAmt,
+          effectiveDateStr: paidDateStr,
+        })
+      }
 
       await cancelOpenNotificationsForOccurrences(tx, params.userId, [occ.id])
       await ensureUpcomingOccurrenceExists(tx, occ.recurringPaymentId, params.userId, params.timezone)

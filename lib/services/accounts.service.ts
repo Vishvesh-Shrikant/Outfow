@@ -180,6 +180,7 @@ export async function createAccount(params: {
   institutionName?: string | null
   lastFourDigits?: string | null
   isLiquid?: boolean
+  includeInNetWorth?: boolean
   openingBalance?: string | null
   openingBalanceDateStr?: string | null
   timezone?: string
@@ -204,6 +205,7 @@ export async function createAccount(params: {
             : null
 
       const isLiquid = params.isLiquid ?? defaultIsLiquidForType(params.type)
+      const includeInNetWorth = params.includeInNetWorth ?? params.type !== "INVESTMENT"
 
       const acc = await tx.financialAccount.create({
         data: {
@@ -214,6 +216,7 @@ export async function createAccount(params: {
           lastFourDigits: params.lastFourDigits?.trim() || null,
           currency: "INR",
           isLiquid,
+          includeInNetWorth,
           openingBalance: obAmount,
           openingBalanceDate: obDate,
           balanceInitializedAt: hasOpening ? new Date() : null,

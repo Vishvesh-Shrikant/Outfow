@@ -172,6 +172,15 @@ export default async function SettingsPage({
                   />
                   Notify when monthly recap is ready
                 </label>
+                <label className="inline-flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    name="investmentValuationReminders"
+                    defaultChecked={ctx.preferences.investmentValuationReminders}
+                    className="min-h-0 h-4 w-4"
+                  />
+                  Enable monthly investment valuation reminders (1st of month)
+                </label>
               </div>
 
               <Button type="submit">Save Preferences</Button>

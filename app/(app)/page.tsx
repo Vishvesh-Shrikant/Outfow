@@ -12,6 +12,7 @@ import {
   GroupedCashFlowChartCard,
   MonthlyDeltaLineChartCard,
 } from "@/components/charts/financial-charts"
+import { MonthlyValuationModal } from "@/components/monthly-valuation-modal"
 import { RecapPopupModal } from "@/components/recap-popup-modal"
 import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/primitives"
 import { db } from "@/lib/db"
@@ -22,6 +23,8 @@ import {
 } from "@/lib/services/analytics.service"
 import { requireAuthenticatedContext } from "@/lib/services/auth.service"
 import { listCreditCardsWithMetrics } from "@/lib/services/credit-cards.service"
+import { getMonthlyValuationPopupData } from "@/lib/services/monthly-valuation.service"
+import { getNetWorthWorkspace } from "@/lib/services/net-worth.service"
 import { getDashboardRecapState } from "@/lib/services/recaps.service"
 import { listDashboardCommitments } from "@/lib/services/recurring.service"
 import { formatLocalDate } from "@/lib/timezone"
@@ -54,7 +57,7 @@ export default async function DashboardPage({
     fallbackPreset: ctx.preferences.defaultDashboardPeriod,
   })
 
-  const [bundle, commitmentsData, recapState, recentTransactions, accountTotals, ccDash] =
+  const [bundle, commitmentsData, recapState, recentTransactions, accountTotals, ccDash, nwDash, valPopup] =
     await Promise.all([
       getUnifiedDashboardAnalytics({
         userId: ctx.userId,
@@ -82,6 +85,11 @@ export default async function DashboardPage({
       }),
       getLiquidAndLiabilityTotals(ctx.userId),
       listCreditCardsWithMetrics(ctx.userId, ctx.timezone),
+      getNetWorthWorkspace(ctx.userId, ctx.timezone, { period: "LAST_3_MONTHS" }),
+      getMonthlyValuationPopupData(ctx.userId, ctx.timezone, {
+        remindersEnabled: ctx.preferences.investmentValuationReminders,
+        forceLoad: query.valPopup === "1",
+      }),
     ])
 
   const { cashFlow, comparisons, categoryAnalytics } = bundle
@@ -93,13 +101,17 @@ export default async function DashboardPage({
 
   return (
     <>
-      {recapState.unviewedRecap && (
+      {recapState.unviewedRecap && query.valPopup !== "1" && (
         <RecapPopupModal
           recapId={recapState.unviewedRecap.id}
           monthKey={recapState.unviewedRecap.monthKey}
           revision={recapState.unviewedRecap.revision}
           snapshot={recapState.unviewedRecap.snapshot}
         />
+      )}
+
+      {valPopup && (!recapState.unviewedRecap || query.valPopup === "1") && (
+        <MonthlyValuationModal data={valPopup} autoOpen={true} />
       )}
 
       <div className="space-y-6">
@@ -229,8 +241,8 @@ export default async function DashboardPage({
           </Card>
         </div>
 
-        {/* V2 Balances & Credit Cards Strip */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 tabular-nums">
+        {/* V2 & V2.1 Balances, Credit Cards & Net Worth Strip */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 tabular-nums">
           <Card>
             <CardHeader className="pb-1">
               <CardDescription>Recorded Liquid Balance</CardDescription>
@@ -257,6 +269,25 @@ export default async function DashboardPage({
               Billed unpaid: <strong className="text-[var(--text)]">{formatINR(ccDash.totalUpcomingDue)}</strong> ·{" "}
               <Link href="/credit-cards" className="text-[var(--primary)] hover:underline">
                 Cards →
+              </Link>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader className="pb-1">
+              <CardDescription>Recorded Net Worth</CardDescription>
+              <CardTitle className="text-lg font-bold">
+                {formatINR(nwDash.current.netWorth)}
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="text-[11px] text-[var(--muted)]">
+              Investments <strong className="text-[var(--text)]">{formatINR(nwDash.current.investmentAssets)}</strong> ·{" "}
+              Liabilities <strong className="text-[var(--debit)]">{formatINR(nwDash.current.totalLiabilities)}</strong> ·{" "}
+              <Badge tone={nwDash.current.completenessStatus === "COMPLETE" ? "credit" : "delta"}>
+                {nwDash.current.completenessStatus}
+              </Badge>{" "}
+              <Link href="/net-worth" className="text-[var(--primary)] hover:underline">
+                Net Worth →
               </Link>
             </CardContent>
           </Card>

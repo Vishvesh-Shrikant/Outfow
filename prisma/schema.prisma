@@ -49,6 +49,7 @@ enum TransactionClassification {
   CREDIT_CARD_REPAYMENT
   BALANCE_ADJUSTMENT
   INVESTMENT_CONTRIBUTION
+  INVESTMENT_REDEMPTION
   EXPENSE_REFUND
 }
 
@@ -92,6 +93,8 @@ enum NotificationType {
   GOAL_COMPLETED
   GOAL_UNDERFUNDED
   SAVINGS_RECONCILIATION_DUE
+  INVESTMENT_VALUATION_DUE
+  INVESTMENT_CONTRIBUTION_VALUATION_DUE
 }
 
 enum NotificationJobStatus {
@@ -181,6 +184,85 @@ enum GoalContributionType {
   CANCELLATION_RELEASE
 }
 
+enum InvestmentType {
+  MUTUAL_FUND
+  STOCK
+  ETF
+  FIXED_DEPOSIT
+  RECURRING_DEPOSIT
+  PPF
+  EPF
+  NPS
+  GOLD
+  SILVER
+  REAL_ESTATE
+  BONDS
+  OTHER
+}
+
+enum InvestmentStatus {
+  ACTIVE
+  CLOSED
+  ARCHIVED
+}
+
+enum LiabilityType {
+  HOME_LOAN
+  EDUCATION_LOAN
+  VEHICLE_LOAN
+  PERSONAL_LOAN
+  BORROWED_MONEY
+  OTHER
+}
+
+enum LiabilityStatus {
+  ACTIVE
+  SETTLED
+  ARCHIVED
+}
+
+enum NetWorthCompleteness {
+  COMPLETE
+  ESTIMATED
+  INCOMPLETE
+}
+
+enum MonthlyValuationStatus {
+  PENDING
+  PARTIAL
+  COMPLETED
+  SKIPPED
+  DISMISSED
+}
+
+enum CostBasisStatus {
+  KNOWN
+  ESTIMATED
+  NEEDS_REVIEW
+}
+
+enum InvestmentEventType {
+  INITIAL_INVESTMENT
+  SIP_CONTRIBUTION
+  LUMP_SUM_CONTRIBUTION
+  PARTIAL_WITHDRAWAL
+  FULL_WITHDRAWAL
+  COST_BASIS_CORRECTION
+}
+
+enum ValuationReminderReason {
+  MONTHLY_VALUATION
+  INVESTMENT_CONTRIBUTION
+}
+
+enum ValuationReminderStatus {
+  PENDING
+  ALLOTMENT_PENDING
+  POSTPONED
+  COMPLETED
+  DISMISSED
+}
+
 // ---------------------------------------------------------------------------
 // Identity and Auth.js adapter models
 // ---------------------------------------------------------------------------
@@ -225,6 +307,14 @@ model User {
   budgetNotifications BudgetNotification[]
   financialGoals     FinancialGoal[]
   goalContributions  GoalContribution[]
+  investments        Investment[]
+  investmentValuations InvestmentValuation[]
+  liabilities        Liability[]
+  liabilityValuations LiabilityValuation[]
+  netWorthSnapshots  NetWorthSnapshot[]
+  monthlyValuationStates MonthlyValuationState[]
+  investmentTransactionDetails InvestmentTransactionDetail[]
+  investmentValuationReminders InvestmentValuationReminder[]
 }
 
 model Account {
@@ -273,8 +363,9 @@ model UserPreference {
   overdueReminders            Boolean             @default(true)
   // Pending product decision. 0 disables repeats after the first overdue alert.
   overdueReminderIntervalDays Int                 @default(1)
-  monthlyRecapNotifications   Boolean             @default(true)
-  notificationPrivacy         NotificationPrivacy @default(HIDE_AMOUNTS)
+  monthlyRecapNotifications    Boolean             @default(true)
+  investmentValuationReminders Boolean             @default(true)
+  notificationPrivacy          NotificationPrivacy @default(HIDE_AMOUNTS)
   createdAt                   DateTime            @default(now()) @db.Timestamptz(3)
   updatedAt                   DateTime            @updatedAt @db.Timestamptz(3)
 }
@@ -297,6 +388,7 @@ model FinancialAccount {
   balanceInitializedAt DateTime?            @db.Timestamptz(3)
   currentBalance       Decimal              @default(0) @db.Decimal(14, 2)
   isLiquid             Boolean              @default(true)
+  includeInNetWorth    Boolean              @default(true)
   lastReconciledAt     DateTime?            @db.Timestamptz(3)
   version              Int                  @default(1)
   archivedAt           DateTime?            @db.Timestamptz(3)
@@ -387,6 +479,8 @@ model Transaction {
   // unique index transaction_live_occurrence. Voided links stay for audit.
   paymentOccurrenceId String?
   paymentOccurrence   PaymentOccurrence? @relation(fields: [userId, paymentOccurrenceId], references: [userId, id], onDelete: Restrict, onUpdate: Restrict)
+  investmentId        String?
+  investment          Investment?        @relation(fields: [userId, investmentId], references: [userId, id], onDelete: Restrict, onUpdate: Restrict)
   type                TransactionType
   source              TransactionSource         @default(MANUAL)
   classification      TransactionClassification @default(EXPENSE)
@@ -407,11 +501,13 @@ model Transaction {
   reconciliationAdjustment  AccountReconciliation?       @relation("ReconciliationAdjustmentTransaction")
   statementPayments         CreditCardStatementPayment[]
   goalContributions         GoalContribution[]
+  investmentDetail          InvestmentTransactionDetail?
   // Live-row timeline, account and category indexes are partial SQL indexes.
 
   // Ownership FK target for audits. Its userId prefix also serves voided-row
   // queries and user-scoped maintenance.
   @@unique([userId, id])
+  @@index([userId, investmentId, transactionDate])
 }
 
 model RecurringPayment {
@@ -437,6 +533,8 @@ model RecurringPayment {
   // First due date not yet materialised as an occurrence. NULL when no more are due.
   nextOccurrenceDate DateTime?              @db.Date
   fundName           String?                @db.VarChar(150)
+  investmentId       String?
+  investment         Investment?            @relation(fields: [userId, investmentId], references: [userId, id], onDelete: Restrict, onUpdate: Restrict)
   // Local wall-clock reminder time. Delivery precision depends on the cron plan.
   reminderTime       DateTime               @default(dbgenerated("'09:00:00'::time without time zone")) @db.Time(0)
   reminderLeadDays   Int                    @default(0)
@@ -468,6 +566,8 @@ model PaymentOccurrence {
   subcategory        Subcategory             @relation(fields: [userId, categoryId, subcategoryId], references: [userId, categoryId, id], onDelete: Restrict, onUpdate: Restrict)
   paymentName        String                  @db.VarChar(100)
   fundName           String?                 @db.VarChar(150)
+  investmentId       String?
+  investment         Investment?             @relation(fields: [userId, investmentId], references: [userId, id], onDelete: Restrict, onUpdate: Restrict)
   expectedAmount     Decimal                 @db.Decimal(14, 2)
   dueDate            DateTime                @db.Date
   status             PaymentOccurrenceStatus @default(PENDING)
@@ -576,8 +676,12 @@ model NotificationJob {
   budgetPeriod          BudgetPeriod?         @relation(fields: [userId, budgetPeriodId], references: [userId, id], onDelete: Restrict, onUpdate: Restrict)
   financialGoalId       String?
   financialGoal         FinancialGoal?        @relation(fields: [userId, financialGoalId], references: [userId, id], onDelete: Restrict, onUpdate: Restrict)
-  financialAccountId    String?
-  financialAccount      FinancialAccount?     @relation(fields: [userId, financialAccountId], references: [userId, id], onDelete: Restrict, onUpdate: Restrict)
+  financialAccountId      String?
+  financialAccount        FinancialAccount?      @relation(fields: [userId, financialAccountId], references: [userId, id], onDelete: Restrict, onUpdate: Restrict)
+  monthlyValuationStateId String?
+  monthlyValuationState   MonthlyValuationState? @relation(fields: [userId, monthlyValuationStateId], references: [userId, id], onDelete: Restrict, onUpdate: Restrict)
+  investmentValuationReminderId String?
+  investmentValuationReminder   InvestmentValuationReminder? @relation(fields: [userId, investmentValuationReminderId], references: [userId, id], onDelete: Restrict, onUpdate: Restrict)
   type                NotificationType
   status              NotificationJobStatus @default(PENDING)
   // Deterministic, for example PAYMENT_DUE:<occurrenceId>:<subscriptionId> or
@@ -914,4 +1018,171 @@ model GoalContribution {
 
   @@index([financialGoalId, effectiveDate, id])
   @@index([userId, accountId, effectiveDate])
+}
+
+// ---------------------------------------------------------------------------
+// V2.1: Individual Investments, Manual Liabilities & Net Worth Snapshots
+// ---------------------------------------------------------------------------
+
+model Investment {
+  id                    String           @id @default(cuid())
+  userId                String
+  user                  User             @relation(fields: [userId], references: [id], onDelete: Restrict)
+  name                  String           @db.VarChar(150)
+  investmentType        InvestmentType
+  institution           String?          @db.VarChar(100)
+  description           String?          @db.VarChar(500)
+  status                InvestmentStatus @default(ACTIVE)
+  currentCostBasis      Decimal?         @db.Decimal(14, 2)
+  costBasisBaseline     Decimal?         @db.Decimal(14, 2)
+  costBasisBaselineDate DateTime?        @db.Date
+  costBasisStatus       CostBasisStatus  @default(KNOWN)
+  closedAt              DateTime?        @db.Date
+  archivedAt            DateTime?        @db.Timestamptz(3)
+  createdAt             DateTime         @default(now()) @db.Timestamptz(3)
+  updatedAt             DateTime         @updatedAt @db.Timestamptz(3)
+
+  valuations         InvestmentValuation[]
+  transactions       Transaction[]
+  recurringPayments  RecurringPayment[]
+  paymentOccurrences PaymentOccurrence[]
+  valuationReminders InvestmentValuationReminder[]
+
+  @@unique([userId, id])
+  @@index([userId, status])
+}
+
+model InvestmentTransactionDetail {
+  id                    String              @id @default(cuid())
+  userId                String
+  user                  User                @relation(fields: [userId], references: [id], onDelete: Restrict)
+  transactionId         String              @unique
+  transaction           Transaction         @relation(fields: [userId, transactionId], references: [userId, id], onDelete: Cascade, onUpdate: Restrict)
+  eventType             InvestmentEventType
+  actualInvestedAmount  Decimal?            @db.Decimal(14, 2)
+  grossRedemptionAmount Decimal?            @db.Decimal(14, 2)
+  redeemedCostBasis     Decimal?            @db.Decimal(14, 2)
+  isCostBasisEstimated  Boolean             @default(false)
+  previousCostBasis     Decimal?            @db.Decimal(14, 2)
+  updatedCostBasis      Decimal?            @db.Decimal(14, 2)
+  createdAt             DateTime            @default(now()) @db.Timestamptz(3)
+  updatedAt             DateTime            @updatedAt @db.Timestamptz(3)
+
+  @@unique([userId, transactionId])
+}
+
+model InvestmentValuationReminder {
+  id                   String                  @id @default(cuid())
+  userId               String
+  user                 User                    @relation(fields: [userId], references: [id], onDelete: Restrict)
+  investmentId         String
+  investment           Investment              @relation(fields: [userId, investmentId], references: [userId, id], onDelete: Restrict, onUpdate: Restrict)
+  reminderReason       ValuationReminderReason @default(INVESTMENT_CONTRIBUTION)
+  dueDate              DateTime                @db.Date
+  lastContributionDate DateTime?               @db.Date
+  status               ValuationReminderStatus @default(PENDING)
+  postponedUntil       DateTime?               @db.Date
+  lastNotifiedAt       DateTime?               @db.Timestamptz(3)
+  completedAt          DateTime?               @db.Timestamptz(3)
+  createdAt            DateTime                @default(now()) @db.Timestamptz(3)
+  updatedAt            DateTime                @updatedAt @db.Timestamptz(3)
+
+  notificationJobs NotificationJob[]
+
+  @@unique([userId, id])
+  @@index([userId, status, dueDate])
+  @@index([investmentId, status])
+}
+
+model InvestmentValuation {
+  id            String     @id @default(cuid())
+  userId        String
+  user          User       @relation(fields: [userId], references: [id], onDelete: Restrict)
+  investmentId  String
+  investment    Investment @relation(fields: [userId, investmentId], references: [userId, id], onDelete: Restrict, onUpdate: Restrict)
+  marketValue   Decimal    @db.Decimal(14, 2)
+  costBasis     Decimal?   @db.Decimal(14, 2)
+  valuationDate DateTime   @db.Date
+  notes         String?    @db.VarChar(300)
+  createdAt     DateTime   @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime   @updatedAt @db.Timestamptz(3)
+
+  @@unique([investmentId, valuationDate])
+  @@index([userId, valuationDate])
+}
+
+model Liability {
+  id                String          @id @default(cuid())
+  userId            String
+  user              User            @relation(fields: [userId], references: [id], onDelete: Restrict)
+  name              String          @db.VarChar(150)
+  liabilityType     LiabilityType
+  institution       String?         @db.VarChar(100)
+  originalPrincipal Decimal?        @db.Decimal(14, 2)
+  status            LiabilityStatus @default(ACTIVE)
+  settledAt         DateTime?       @db.Date
+  archivedAt        DateTime?       @db.Timestamptz(3)
+  notes             String?         @db.VarChar(500)
+  createdAt         DateTime        @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime        @updatedAt @db.Timestamptz(3)
+
+  valuations LiabilityValuation[]
+
+  @@unique([userId, id])
+  @@index([userId, status])
+}
+
+model LiabilityValuation {
+  id                String    @id @default(cuid())
+  userId            String
+  user              User      @relation(fields: [userId], references: [id], onDelete: Restrict)
+  liabilityId       String
+  liability         Liability @relation(fields: [userId, liabilityId], references: [userId, id], onDelete: Restrict, onUpdate: Restrict)
+  outstandingAmount Decimal   @db.Decimal(14, 2)
+  valuationDate     DateTime  @db.Date
+  notes             String?   @db.VarChar(300)
+  createdAt         DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime  @updatedAt @db.Timestamptz(3)
+
+  @@unique([liabilityId, valuationDate])
+  @@index([userId, valuationDate])
+}
+
+model NetWorthSnapshot {
+  id                    String               @id @default(cuid())
+  userId                String
+  user                  User                 @relation(fields: [userId], references: [id], onDelete: Restrict)
+  reportingMonth        DateTime             @db.Date
+  effectiveDate         DateTime             @db.Date
+  accountAssets         Decimal              @db.Decimal(14, 2)
+  investmentAssets      Decimal              @db.Decimal(14, 2)
+  creditCardLiabilities Decimal              @db.Decimal(14, 2)
+  otherLiabilities      Decimal              @db.Decimal(14, 2)
+  totalAssets           Decimal              @db.Decimal(14, 2)
+  totalLiabilities      Decimal              @db.Decimal(14, 2)
+  netWorth              Decimal              @db.Decimal(14, 2)
+  completenessStatus    NetWorthCompleteness @default(COMPLETE)
+  generatedAt           DateTime             @default(now()) @db.Timestamptz(3)
+  revisedAt             DateTime?            @db.Timestamptz(3)
+
+  @@unique([userId, id])
+  @@unique([userId, reportingMonth])
+}
+
+model MonthlyValuationState {
+  id             String                 @id @default(cuid())
+  userId         String
+  user           User                   @relation(fields: [userId], references: [id], onDelete: Restrict)
+  reportingMonth DateTime               @db.Date
+  status         MonthlyValuationStatus @default(PENDING)
+  dismissedAt    DateTime?              @db.Timestamptz(3)
+  postponedUntil DateTime?              @db.Timestamptz(3)
+  completedAt    DateTime?              @db.Timestamptz(3)
+  createdAt      DateTime               @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime               @updatedAt @db.Timestamptz(3)
+
+  notificationJobs NotificationJob[]
+
+  @@unique([userId, id])
+  @@unique([userId, reportingMonth])
 }

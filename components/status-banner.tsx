@@ -36,6 +36,15 @@ const SAVED_MESSAGES: Record<string, string> = {
   "statement-generated": "Credit card statement generated.",
   "statement-confirmed": "Statement amount confirmed.",
   "repayment-recorded": "Credit card repayment recorded and allocated.",
+  "investment-created": "Investment registered with initial valuation.",
+  "investment-updated": "Investment updated.",
+  "valuation-saved": "Investment valuation recorded.",
+  "contribution-linked": "Contribution linked to investment.",
+  "investment-withdrawn": "Investment withdrawal recorded and cost basis updated.",
+  "liability-created": "Liability added.",
+  "liability-updated": "Liability updated.",
+  "liability-settled": "Liability marked as settled.",
+  "net-worth-refreshed": "Net worth snapshot refreshed.",
 }
 
 export function StatusBanner({

@@ -24,6 +24,16 @@ export interface MonthlyRecapSnapshot {
     amount: string
     percentage: string
   }>
+  netWorthSummary?: {
+    closingNetWorth: string
+    monthlyNetWorthChange: string | null
+    totalLiabilities: string
+    closingPortfolioValue: string
+    investmentContributions: string
+    portfolioValueChange: string | null
+    contributionAdjustedGain: string | null
+    completenessStatus: string
+  }
 }
 
 async function computeMonthSnapshotFromSummaries(
@@ -95,6 +105,44 @@ async function computeMonthSnapshotFromSummaries(
       percentage: totalCredits.gt(0) ? v.amount.div(totalCredits).mul(100).toFixed(1) : "0.0",
     }))
 
+  const prevMonthKey = shiftMonth(monthKey, -1)
+  const prevMonthStart = toDbDate(`${prevMonthKey}-01`)
+
+  const [invContribAgg, curNw, prevNw] = await Promise.all([
+    db.monthlyFinancialSummary.aggregate({
+      where: {
+        userId,
+        monthStart,
+        classification: "INVESTMENT_CONTRIBUTION",
+      },
+      _sum: { totalAmount: true },
+    }),
+    db.netWorthSnapshot.findUnique({
+      where: { userId_reportingMonth: { userId, reportingMonth: monthStart } },
+    }),
+    db.netWorthSnapshot.findUnique({
+      where: { userId_reportingMonth: { userId, reportingMonth: prevMonthStart } },
+    }),
+  ])
+
+  const invContrib = invContribAgg._sum.totalAmount ?? new Prisma.Decimal(0)
+  const netWorthSummary = curNw
+    ? {
+        closingNetWorth: curNw.netWorth.toFixed(2),
+        monthlyNetWorthChange: prevNw ? curNw.netWorth.minus(prevNw.netWorth).toFixed(2) : null,
+        totalLiabilities: curNw.totalLiabilities.toFixed(2),
+        closingPortfolioValue: curNw.investmentAssets.toFixed(2),
+        investmentContributions: invContrib.toFixed(2),
+        portfolioValueChange: prevNw
+          ? curNw.investmentAssets.minus(prevNw.investmentAssets).toFixed(2)
+          : null,
+        contributionAdjustedGain: prevNw
+          ? curNw.investmentAssets.minus(prevNw.investmentAssets).minus(invContrib).toFixed(2)
+          : null,
+        completenessStatus: curNw.completenessStatus,
+      }
+    : undefined
+
   return {
     schemaVersion: 1,
     monthKey,
@@ -105,6 +153,7 @@ async function computeMonthSnapshotFromSummaries(
     transactionCount: txCount,
     debitByCategory,
     creditByCategory,
+    ...(netWorthSummary ? { netWorthSummary } : {}),
   }
 }
 

@@ -123,6 +123,7 @@ function buildPushPayload(params: {
   cardName?: string | null
   accountName?: string | null
   accountId?: string | null
+  investmentName?: string | null
 }) {
   if (params.type === "MONTHLY_RECAP") {
     const monthText = params.recapMonthKey ?? "last month"
@@ -161,6 +162,30 @@ function buildPushPayload(params: {
       body,
       url: "/credit-cards",
       tag: `cc-${params.type.toLowerCase()}-${due}`,
+    }
+  }
+
+  if (params.type === "INVESTMENT_VALUATION_DUE") {
+    return {
+      title: "Update your investment portfolio",
+      body:
+        params.privacy === "GENERIC"
+          ? "You have a monthly portfolio update reminder in Outflow."
+          : "Your monthly investment valuation is due. Update your holdings to keep your net worth history accurate.",
+      url: "/?valPopup=1",
+      tag: "investment-valuation-due",
+    }
+  }
+
+  if (params.type === "INVESTMENT_CONTRIBUTION_VALUATION_DUE") {
+    return {
+      title: "Investment valuation update",
+      body:
+        params.privacy === "GENERIC"
+          ? "You have an investment valuation reminder in Outflow."
+          : `Your recent SIP contribution${params.investmentName ? ` for ${params.investmentName}` : ""} has been recorded. Update your investment value once the new units have been allotted.`,
+      url: "/?valPopup=1",
+      tag: "investment-contribution-valuation",
     }
   }
 
@@ -275,6 +300,9 @@ export async function processReadyNotificationBatch(batchSize = 25) {
         include: { creditCardProfile: { include: { account: { select: { name: true } } } } },
       },
       financialAccount: { select: { id: true, name: true } },
+      investmentValuationReminder: {
+        include: { investment: { select: { name: true, status: true } } },
+      },
     },
   })
 
@@ -289,7 +317,11 @@ export async function processReadyNotificationBatch(batchSize = 25) {
       job.pushSubscription.revokedAt !== null ||
       (job.paymentOccurrence &&
         (job.paymentOccurrence.status !== "PENDING" ||
-          job.paymentOccurrence.recurringPayment.status !== "ACTIVE"))
+          job.paymentOccurrence.recurringPayment.status !== "ACTIVE")) ||
+      (job.investmentValuationReminder &&
+        (job.investmentValuationReminder.status === "COMPLETED" ||
+          job.investmentValuationReminder.status === "DISMISSED" ||
+          job.investmentValuationReminder.investment.status !== "ACTIVE"))
     ) {
       await db.notificationJob.update({
         where: { id: job.id },
@@ -321,6 +353,7 @@ export async function processReadyNotificationBatch(batchSize = 25) {
       cardName: job.creditCardStatement?.creditCardProfile.account.name,
       accountName: job.financialAccount?.name,
       accountId: job.financialAccount?.id,
+      investmentName: job.investmentValuationReminder?.investment.name,
     })
 
     const nextAttemptNumber = job.attemptCount + 1
