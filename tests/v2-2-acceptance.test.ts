@@ -218,6 +218,7 @@ test("V2.2 End-to-End Investment History, SIP Cost Basis, Withdrawals & Reminder
     if (nextPending) {
       await skipPaymentOccurrence({
         userId: user.id,
+        timezone: TZ,
         occurrenceId: nextPending.id,
       })
       const afterSkip = await db.investment.findUniqueOrThrow({ where: { id: inv.response.id } })
