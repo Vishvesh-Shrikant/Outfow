@@ -12,7 +12,7 @@ import { cn } from "@/lib/utils"
 // ---------------- Button ----------------
 
 const buttonVariants = cva(
-  "inline-flex items-center justify-center gap-1.5 rounded-lg text-sm font-semibold transition-colors disabled:pointer-events-none disabled:opacity-50 cursor-pointer whitespace-nowrap min-h-[2.35rem] px-3.5 py-2",
+  "inline-flex items-center justify-center gap-1.5 rounded-lg text-sm font-semibold transition-all duration-200 disabled:pointer-events-none disabled:opacity-50 cursor-pointer whitespace-nowrap h-10 min-h-[2.5rem] px-3.5 py-2",
   {
     variants: {
       variant: {
@@ -22,9 +22,9 @@ const buttonVariants = cva(
         destructive: "bg-[var(--debit-bg)] text-[var(--debit)] border border-[var(--debit)]/40 hover:bg-[var(--debit)] hover:text-white",
       },
       size: {
-        default: "px-3.5 py-2 text-sm",
-        sm: "min-h-[2rem] px-2.5 py-1 text-xs",
-        lg: "min-h-[2.75rem] px-5 py-2.5 text-base",
+        default: "h-10 min-h-[2.5rem] px-3.5 py-2 text-sm",
+        sm: "h-9 min-h-[2.25rem] px-3 py-1.5 text-sm",
+        lg: "h-11 min-h-[2.75rem] px-5 py-2.5 text-base",
       },
     },
     defaultVariants: {

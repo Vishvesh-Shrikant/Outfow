@@ -1,34 +1,25 @@
 import Link from "next/link"
+import { BarChart3, LogOut } from "lucide-react"
 import {
-  BarChart3,
-  CalendarClock,
-  CreditCard,
-  FolderKanban,
-  Landmark,
-  LayoutDashboard,
-  LogOut,
-  PieChart,
-  ReceiptText,
-  Scale,
-  Settings,
-  Sparkles,
-  TrendingUp,
-} from "lucide-react"
-import { NavLink, OfflineBanner, ThemeToggleButton } from "@/components/app-shell-controls"
+  OfflineBanner,
+  PrimaryNav,
+  type PrimaryNavItem,
+  ThemeToggleButton,
+} from "@/components/app-shell-controls"
 import { Button } from "@/components/ui/primitives"
 
-const NAV_ITEMS = [
-  { href: "/", label: "Dashboard", icon: LayoutDashboard },
-  { href: "/transactions", label: "Transactions", icon: ReceiptText },
-  { href: "/accounts", label: "Accounts", icon: Landmark },
-  { href: "/credit-cards", label: "Credit Cards", icon: CreditCard },
-  { href: "/recurring", label: "Recurring", icon: CalendarClock },
-  { href: "/investments", label: "Investments", icon: TrendingUp },
-  { href: "/net-worth", label: "Net Worth", icon: Scale },
-  { href: "/analytics", label: "Analytics", icon: PieChart },
-  { href: "/recaps", label: "Recap", icon: Sparkles },
-  { href: "/categories", label: "Categories", icon: FolderKanban },
-  { href: "/settings", label: "Settings", icon: Settings },
+const NAV_ITEMS: PrimaryNavItem[] = [
+  { href: "/", label: "Dashboard", iconKey: "dashboard" },
+  { href: "/transactions", label: "Transactions", iconKey: "transactions" },
+  { href: "/accounts", label: "Accounts", iconKey: "accounts" },
+  { href: "/credit-cards", label: "Credit Cards", iconKey: "credit-cards" },
+  { href: "/recurring", label: "Recurring", iconKey: "recurring" },
+  { href: "/investments", label: "Investments", iconKey: "investments" },
+  { href: "/net-worth", label: "Net Worth", iconKey: "net-worth" },
+  { href: "/analytics", label: "Analytics", iconKey: "analytics" },
+  { href: "/recaps", label: "Recap", iconKey: "recaps" },
+  { href: "/categories", label: "Categories", iconKey: "categories" },
+  { href: "/settings", label: "Settings", iconKey: "settings" },
 ]
 
 export function AppShell({
@@ -99,25 +90,12 @@ export function AppShell({
             </div>
           </div>
 
-          <nav
-            aria-label="Primary navigation"
-            className="flex items-center gap-1 overflow-x-auto pb-2.5 pt-0.5 scrollbar-none -mx-1 px-1"
-          >
-            {NAV_ITEMS.map(item => {
-              const Icon = item.icon
-              return (
-                <NavLink key={item.href} href={item.href}>
-                  <Icon className="h-3.5 w-3.5 shrink-0" />
-                  {item.label}
-                </NavLink>
-              )
-            })}
-          </nav>
+          <PrimaryNav items={NAV_ITEMS} />
         </div>
       </header>
 
       <main className="mx-auto w-full max-w-7xl flex-1 px-3 py-5 sm:px-6 sm:py-6 lg:px-8">
-        {children}
+        <div className="outflow-page-enter">{children}</div>
       </main>
     </div>
   )

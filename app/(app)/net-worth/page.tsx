@@ -351,28 +351,32 @@ export default async function NetWorthPage({
                   </div>
 
                   {l.status === "ACTIVE" && (
-                    <form action={updateLiabilityValuationAction} className="flex flex-wrap items-end gap-2">
+                    <form action={updateLiabilityValuationAction} className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 items-end">
                       <IdempotencyInput />
                       <input type="hidden" name="liabilityId" value={l.id} />
-                      <input
-                        name="outstandingAmount"
-                        inputMode="decimal"
-                        required
-                        defaultValue={l.latestOutstanding}
-                        className="h-8 text-xs w-28"
-                      />
-                      <input
-                        name="valuationDate"
-                        type="date"
-                        required
-                        defaultValue={todayStr}
-                        className="h-8 text-xs"
-                      />
-                      <label className="inline-flex items-center gap-1 text-[11px] text-[var(--muted)]">
-                        <input type="checkbox" name="allowOverwrite" className="min-h-0 h-3.5 w-3.5" />
+                      <label className="field">
+                        Outstanding (INR)
+                        <input
+                          name="outstandingAmount"
+                          inputMode="decimal"
+                          required
+                          defaultValue={l.latestOutstanding}
+                        />
+                      </label>
+                      <label className="field">
+                        Valuation Date
+                        <input
+                          name="valuationDate"
+                          type="date"
+                          required
+                          defaultValue={todayStr}
+                        />
+                      </label>
+                      <label className="inline-flex items-center gap-2 text-xs text-[var(--muted)] cursor-pointer sm:py-2">
+                        <input type="checkbox" name="allowOverwrite" />
                         Overwrite date
                       </label>
-                      <Button type="submit" size="sm">Update</Button>
+                      <Button type="submit">Update</Button>
                     </form>
                   )}
 

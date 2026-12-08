@@ -321,26 +321,26 @@ export default async function InvestmentsPage({
               Update market values or inspect historical valuations per holding.
             </CardDescription>
           </div>
-          <form method="GET" action="/investments" className="flex flex-wrap items-center gap-2">
-            <select name="invType" defaultValue={query.invType ?? ""} className="h-8 text-xs">
+          <form method="GET" action="/investments" className="grid grid-cols-1 sm:flex sm:flex-wrap items-center gap-2 w-full sm:w-auto">
+            <select name="invType" defaultValue={query.invType ?? ""} className="sm:w-auto">
               <option value="">All types</option>
               {Object.entries(INVESTMENT_TYPE_LABELS).map(([val, label]) => (
                 <option key={val} value={val}>{label}</option>
               ))}
             </select>
-            <select name="invStatus" defaultValue={query.invStatus ?? ""} className="h-8 text-xs">
+            <select name="invStatus" defaultValue={query.invStatus ?? ""} className="sm:w-auto">
               <option value="">All statuses</option>
               <option value="ACTIVE">Active</option>
               <option value="CLOSED">Closed</option>
               <option value="ARCHIVED">Archived</option>
             </select>
-            <select name="valStatus" defaultValue={query.valStatus ?? ""} className="h-8 text-xs">
+            <select name="valStatus" defaultValue={query.valStatus ?? ""} className="sm:w-auto">
               <option value="">All valuations</option>
               <option value="STALE">Needs update / new SIP</option>
             </select>
-            <Button type="submit" size="sm" variant="secondary">Filter</Button>
+            <Button type="submit" variant="secondary">Filter</Button>
             {(query.invType || query.invStatus || query.valStatus) && (
-              <Button asChild size="sm" variant="ghost">
+              <Button asChild variant="ghost">
                 <Link href="/investments">Reset</Link>
               </Button>
             )}
@@ -423,29 +423,33 @@ export default async function InvestmentsPage({
                     </div>
 
                     {inv.status === "ACTIVE" && (
-                      <form action={updateInvestmentValuationAction} className="flex flex-wrap items-end gap-2">
+                      <form action={updateInvestmentValuationAction} className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 items-end">
                         <IdempotencyInput />
                         <input type="hidden" name="investmentId" value={inv.id} />
                         <input type="hidden" name="returnTo" value="/investments" />
-                        <input
-                          name="marketValue"
-                          inputMode="decimal"
-                          required
-                          defaultValue={inv.latestMarketValue}
-                          className="h-8 text-xs w-28"
-                        />
-                        <input
-                          name="valuationDate"
-                          type="date"
-                          required
-                          defaultValue={todayStr}
-                          className="h-8 text-xs"
-                        />
-                        <label className="inline-flex items-center gap-1 text-[11px] text-[var(--muted)]">
-                          <input type="checkbox" name="allowOverwrite" className="min-h-0 h-3.5 w-3.5" />
+                        <label className="field">
+                          Market Value (INR)
+                          <input
+                            name="marketValue"
+                            inputMode="decimal"
+                            required
+                            defaultValue={inv.latestMarketValue}
+                          />
+                        </label>
+                        <label className="field">
+                          Valuation Date
+                          <input
+                            name="valuationDate"
+                            type="date"
+                            required
+                            defaultValue={todayStr}
+                          />
+                        </label>
+                        <label className="inline-flex items-center gap-2 text-xs text-[var(--muted)] cursor-pointer sm:py-2">
+                          <input type="checkbox" name="allowOverwrite" />
                           Overwrite date
                         </label>
-                        <Button type="submit" size="sm">Update Value</Button>
+                        <Button type="submit">Update Value</Button>
                       </form>
                     )}
 
