@@ -2,14 +2,19 @@ import { Suspense } from "react"
 import Link from "next/link"
 import { Download, History } from "lucide-react"
 import { AddTransactionSheet } from "@/components/add-transaction-sheet"
+import { Download, History } from "lucide-react"
+import { AddTransactionSheet } from "@/components/add-transaction-sheet"
 import { StatusBanner } from "@/components/status-banner"
 import { TransactionsLedgerClient } from "@/components/transactions-ledger-client"
+import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, PageHeader } from "@/components/ui/primitives"
+import { LedgerTableSkeleton } from "@/components/ui/skeletons"
 import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, PageHeader } from "@/components/ui/primitives"
 import { LedgerTableSkeleton } from "@/components/ui/skeletons"
 import { db } from "@/lib/db"
 import { requireAuthenticatedContext } from "@/lib/services/auth.service"
 import { ensureReturnsAndRefundsCategory } from "@/lib/services/categories.service"
 import { getTransactionWithAuditTrail } from "@/lib/services/transactions.service"
+import { addDaysStr, formatLocalDate, localToday } from "@/lib/timezone"
 import { addDaysStr, formatLocalDate, localToday } from "@/lib/timezone"
 import { formatINR } from "@/lib/utils"
 
@@ -24,6 +29,7 @@ async function TransactionsWorkspace({
 }) {
   const todayStr = localToday(timezone)
   const yesterdayStr = addDaysStr(todayStr, -1)
+  const yesterdayStr = addDaysStr(todayStr, -1)
   await ensureReturnsAndRefundsCategory(userId)
 
   const [accounts, categories, editing, editingTransfer, inspected] = await Promise.all([
@@ -35,6 +41,12 @@ async function TransactionsWorkspace({
     }),
     query.edit
       ? db.transaction.findFirst({
+          where: {
+            userId,
+            id: query.edit,
+            voidedAt: null,
+            source: { notIn: ["TRANSFER", "RECONCILIATION_ADJUSTMENT"] },
+          },
           where: {
             userId,
             id: query.edit,
@@ -74,6 +86,63 @@ async function TransactionsWorkspace({
         : "newest",
     includeVoided: query.includeVoided === "1",
   }
+
+  const addTrigger = (
+    <AddTransactionSheet
+      accounts={accounts.map(a => ({
+        id: a.id,
+        name: a.name,
+        type: a.type,
+        archivedAt: a.archivedAt ? a.archivedAt.toISOString() : null,
+      }))}
+      categories={categories.map(c => ({
+        id: c.id,
+        name: c.name,
+        direction: c.direction,
+        requiresFundName: c.requiresFundName,
+        archivedAt: c.archivedAt ? c.archivedAt.toISOString() : null,
+        subcategories: c.subcategories.map(s => ({
+          id: s.id,
+          name: s.name,
+          archivedAt: s.archivedAt ? s.archivedAt.toISOString() : null,
+        })),
+      }))}
+      todayStr={todayStr}
+      defaultOpen={query.add === "1" || Boolean(query.from)}
+      defaultFromAccountId={query.from ?? ""}
+      editing={
+        editing
+          ? {
+              id: editing.id,
+              version: editing.version,
+              type: editing.type,
+              source: editing.source,
+              amount: editing.amount.toFixed(2),
+              accountId: editing.accountId,
+              categoryId: editing.categoryId,
+              subcategoryId: editing.subcategoryId,
+              dateStr: formatLocalDate(editing.transactionDate, timezone),
+              description: editing.description ?? "",
+              fundName: editing.fundName ?? "",
+              isRefund: editing.classification === "EXPENSE_REFUND",
+            }
+          : null
+      }
+      editingTransfer={
+        editingTransfer
+          ? {
+              id: editingTransfer.id,
+              version: editingTransfer.version,
+              sourceAccountId: editingTransfer.sourceAccountId,
+              destinationAccountId: editingTransfer.destinationAccountId,
+              amount: editingTransfer.amount.toFixed(2),
+              dateStr: formatLocalDate(editingTransfer.transferDate, timezone),
+              description: editingTransfer.description ?? "",
+            }
+          : null
+      }
+    />
+  )
 
   const addTrigger = (
     <AddTransactionSheet
@@ -203,6 +272,19 @@ async function TransactionsWorkspace({
         addTrigger={addTrigger}
       />
     </div>
+      <TransactionsLedgerClient
+        accounts={accounts.map(a => ({ id: a.id, name: a.name }))}
+        categories={categories.map(c => ({
+          id: c.id,
+          name: c.name,
+          subcategories: c.subcategories.map(s => ({ id: s.id, name: s.name })),
+        }))}
+        initialFilters={initialFilters}
+        todayStr={todayStr}
+        yesterdayStr={yesterdayStr}
+        addTrigger={addTrigger}
+      />
+    </div>
   )
 }
 
@@ -231,6 +313,7 @@ export default async function TransactionsPage({
 
       <StatusBanner saved={query.saved} error={query.error} />
 
+      <Suspense fallback={<LedgerTableSkeleton rows={8} />}>
       <Suspense fallback={<LedgerTableSkeleton rows={8} />}>
         <TransactionsWorkspace userId={ctx.userId} timezone={ctx.timezone} query={query} />
       </Suspense>

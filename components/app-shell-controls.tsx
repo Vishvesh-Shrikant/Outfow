@@ -3,11 +3,14 @@
 import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
 import { startTransition, useEffect, useRef, useState } from "react"
+import { startTransition, useEffect, useRef, useState } from "react"
 import {
+  ChevronDown,
   ChevronDown,
   FolderKanban,
   Landmark,
   LayoutDashboard,
+  LogOut,
   LogOut,
   Moon,
   PieChart,
@@ -42,6 +45,7 @@ export function OfflineBanner() {
       role="status"
       aria-live="polite"
       className="bg-[var(--debit-bg)] text-[var(--debit)] px-4 py-2 text-xs font-medium flex items-center justify-center gap-2"
+      className="bg-[var(--debit-bg)] text-[var(--debit)] px-4 py-2 text-xs font-medium flex items-center justify-center gap-2"
     >
       <WifiOff className="h-3.5 w-3.5 shrink-0" />
       <span>You&apos;re offline. Reconnect to save changes.</span>
@@ -64,12 +68,27 @@ const MOBILE_ICONS = {
   insights: PieChart,
 } as const
 
+export type NavIconKey = "dashboard" | "transactions" | "accounts" | "wealth" | "insights"
+
+const MOBILE_ICONS = {
+  dashboard: LayoutDashboard,
+  transactions: ReceiptText,
+  accounts: Landmark,
+  wealth: TrendingUp,
+  insights: PieChart,
+} as const
+
 export interface PrimaryNavItem {
   href: string
   label: string
   iconKey: NavIconKey
   subItems?: SubNavItem[]
 }
+
+export const SETTINGS_SUB_ITEMS: SubNavItem[] = [
+  { href: "/settings", label: "Preferences" },
+  { href: "/categories", label: "Categories" },
+]
 
 export const SETTINGS_SUB_ITEMS: SubNavItem[] = [
   { href: "/settings", label: "Preferences" },
@@ -108,7 +127,10 @@ export function PrimaryNav({ items }: { items: PrimaryNavItem[] }) {
       aria-label="Primary navigation"
       className="hidden md:flex items-center gap-1 h-14"
     >
+      className="hidden md:flex items-center gap-1 h-14"
+    >
       {items.map(item => {
+        const active = matchesItem(pathname, item)
         const active = matchesItem(pathname, item)
         return (
           <Link
@@ -119,12 +141,21 @@ export function PrimaryNav({ items }: { items: PrimaryNavItem[] }) {
             aria-current={active ? "page" : undefined}
             className={cn(
               "relative inline-flex items-center h-14 px-3 text-sm font-medium no-underline transition-colors",
+              "relative inline-flex items-center h-14 px-3 text-sm font-medium no-underline transition-colors",
               active
+                ? "text-[var(--text)]"
+                : "text-[var(--text-secondary)] hover:text-[var(--text)]"
                 ? "text-[var(--text)]"
                 : "text-[var(--text-secondary)] hover:text-[var(--text)]"
             )}
           >
             {item.label}
+            {active && (
+              <span
+                aria-hidden="true"
+                className="absolute inset-x-3 bottom-0 h-[2px] bg-[var(--primary)]"
+              />
+            )}
             {active && (
               <span
                 aria-hidden="true"
@@ -142,7 +173,16 @@ export function SectionSubNav({ items }: { items: PrimaryNavItem[] }) {
   const pathname = usePathname()
   const router = useRouter()
 
+
   const activeGroup = items.find(item => matchesItem(pathname, item))
+  const isSettingsGroup =
+    pathname === "/settings" ||
+    pathname.startsWith("/settings/") ||
+    pathname === "/categories" ||
+    pathname.startsWith("/categories/")
+
+  const subItems = isSettingsGroup ? SETTINGS_SUB_ITEMS : activeGroup?.subItems
+  const label = isSettingsGroup ? "Settings" : activeGroup?.label
   const isSettingsGroup =
     pathname === "/settings" ||
     pathname.startsWith("/settings/") ||
@@ -159,6 +199,8 @@ export function SectionSubNav({ items }: { items: PrimaryNavItem[] }) {
       role="navigation"
       aria-label={`${label} sections`}
       className="mb-6 flex items-center gap-1 border-b border-[var(--border)] overflow-x-auto overflow-y-hidden whitespace-nowrap scrollbar-none"
+      aria-label={`${label} sections`}
+      className="mb-6 flex items-center gap-1 border-b border-[var(--border)] overflow-x-auto overflow-y-hidden whitespace-nowrap scrollbar-none"
     >
       {subItems.map(sub => {
         const active = pathname === sub.href || pathname.startsWith(`${sub.href}/`)
@@ -171,12 +213,21 @@ export function SectionSubNav({ items }: { items: PrimaryNavItem[] }) {
             aria-current={active ? "page" : undefined}
             className={cn(
               "relative inline-flex items-center px-3.5 py-2.5 text-sm font-medium no-underline transition-colors shrink-0",
+              "relative inline-flex items-center px-3.5 py-2.5 text-sm font-medium no-underline transition-colors shrink-0",
               active
+                ? "text-[var(--text)]"
+                : "text-[var(--text-secondary)] hover:text-[var(--text)]"
                 ? "text-[var(--text)]"
                 : "text-[var(--text-secondary)] hover:text-[var(--text)]"
             )}
           >
             {sub.label}
+            {active && (
+              <span
+                aria-hidden="true"
+                className="absolute inset-x-0 bottom-0 h-[2px] bg-[var(--primary)]"
+              />
+            )}
             {active && (
               <span
                 aria-hidden="true"
@@ -190,6 +241,56 @@ export function SectionSubNav({ items }: { items: PrimaryNavItem[] }) {
   )
 }
 
+export function MobileBottomNav({ items }: { items: PrimaryNavItem[] }) {
+  const pathname = usePathname()
+  const router = useRouter()
+
+  return (
+    <nav
+      aria-label="Mobile navigation"
+      className="md:hidden fixed inset-x-0 bottom-0 z-40 border-t border-[var(--border)] bg-[var(--bg)]/95 backdrop-blur-md pb-[env(safe-area-inset-bottom)]"
+    >
+      <div className="grid grid-cols-5 h-16">
+        {items.map(item => {
+          const active = matchesItem(pathname, item)
+          const Icon = MOBILE_ICONS[item.iconKey]
+          return (
+            <Link
+              key={item.href}
+              href={item.href}
+              onTouchStart={() => router.prefetch(item.href)}
+              aria-current={active ? "page" : undefined}
+              className={cn(
+                "flex flex-col items-center justify-center gap-1 text-[11px] font-medium no-underline transition-colors active:opacity-75",
+                active ? "text-[var(--primary)]" : "text-[var(--muted)] hover:text-[var(--text)]"
+              )}
+            >
+              <Icon className="h-4 w-4" aria-hidden="true" />
+              <span>{item.label}</span>
+            </Link>
+          )
+        })}
+      </div>
+    </nav>
+  )
+}
+
+export function UserMenu({
+  userName,
+  syncedTimeLabel,
+  initialTheme = "DARK",
+  logoutAction,
+}: {
+  userName: string
+  syncedTimeLabel: string
+  initialTheme?: "SYSTEM" | "LIGHT" | "DARK"
+  logoutAction: () => Promise<void>
+}) {
+  const [open, setOpen] = useState(false)
+  const [theme, setTheme] = useState<"system" | "light" | "dark">(
+    initialTheme.toLowerCase() as "system" | "light" | "dark"
+  )
+  const menuRef = useRef<HTMLDivElement | null>(null)
 export function MobileBottomNav({ items }: { items: PrimaryNavItem[] }) {
   const pathname = usePathname()
   const router = useRouter()

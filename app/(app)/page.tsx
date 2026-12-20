@@ -3,10 +3,23 @@ import type { DashboardPeriod } from "@prisma/client"
 import Link from "next/link"
 import { Plus, Sparkles } from "lucide-react"
 import { GroupedCashFlowChartCard } from "@/components/charts/financial-charts"
+import { Plus, Sparkles } from "lucide-react"
+import { GroupedCashFlowChartCard } from "@/components/charts/financial-charts"
 import { MonthlyValuationModal } from "@/components/monthly-valuation-modal"
 import { RecapPopupModal } from "@/components/recap-popup-modal"
 import { Money } from "@/components/ui/money"
+import { Money } from "@/components/ui/money"
 import {
+  Badge,
+  Button,
+  EmptyState,
+  PageHeader,
+  Section,
+  SectionHeader,
+  Skeleton,
+} from "@/components/ui/primitives"
+import { RankedCategoryList } from "@/components/ui/ranked-category-list"
+import { ListRowsSkeleton } from "@/components/ui/skeletons"
   Badge,
   Button,
   EmptyState,
@@ -30,6 +43,7 @@ import { getNetWorthWorkspace } from "@/lib/services/net-worth.service"
 import { getDashboardRecapState } from "@/lib/services/recaps.service"
 import { listDashboardCommitments } from "@/lib/services/recurring.service"
 import { formatLocalDate } from "@/lib/timezone"
+import { formatShortDueDate } from "@/lib/utils"
 import { formatShortDueDate } from "@/lib/utils"
 
 const getDashboardAnalyticsCached = cache(
@@ -100,11 +114,21 @@ async function DashboardModalsAndBanner({
       {recapState.recaps.length > 0 && !recapState.recaps[0].viewedAt && (
         <div className="rounded-[12px] bg-[var(--surface)] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-sm">
           <div className="flex items-center gap-2 text-[var(--text-secondary)]">
+      {recapState.recaps.length > 0 && !recapState.recaps[0].viewedAt && (
+        <div className="rounded-[12px] bg-[var(--surface)] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-sm">
+          <div className="flex items-center gap-2 text-[var(--text-secondary)]">
             <Sparkles className="h-4 w-4 text-[var(--primary)] shrink-0" />
             <span>
               <strong className="text-[var(--text)]">{recapState.recaps[0].monthKey} recap</strong> is ready.
+              <strong className="text-[var(--text)]">{recapState.recaps[0].monthKey} recap</strong> is ready.
             </span>
           </div>
+          <Link
+            href="/recaps"
+            className="text-[13px] font-medium text-[var(--primary)] hover:underline no-underline"
+          >
+            View recap →
+          </Link>
           <Link
             href="/recaps"
             className="text-[13px] font-medium text-[var(--primary)] hover:underline no-underline"
@@ -130,7 +154,21 @@ async function HeroNetWorthSection({
     getNetWorthWorkspace(userId, timezone, { period: "LAST_3_MONTHS" }),
   ])
 
+async function HeroNetWorthSection({
+  userId,
+  timezone,
+}: {
+  userId: string
+  timezone: string
+}) {
+  const [accountTotals, ccDash, nwDash] = await Promise.all([
+    getLiquidAndLiabilityTotals(userId),
+    listCreditCardsWithMetrics(userId, timezone),
+    getNetWorthWorkspace(userId, timezone, { period: "LAST_3_MONTHS" }),
+  ])
+
   const isEstimated = nwDash.current.completenessStatus !== "COMPLETE"
+
 
   return (
     <div className="outflow-reveal rounded-[12px] bg-[var(--surface)] p-6 space-y-5">
@@ -212,6 +250,7 @@ async function PeriodSummaryRow({
   )
 
   const { cashFlow } = bundle
+  const { cashFlow } = bundle
 
   return (
     <Section className="outflow-reveal">
@@ -251,6 +290,7 @@ async function PeriodSummaryRow({
 }
 
 async function SpendingByCategorySection({
+async function SpendingByCategorySection({
   userId,
   timezone,
   presetQuery,
@@ -266,6 +306,7 @@ async function SpendingByCategorySection({
   fallbackPreset: DashboardPeriod
 }) {
   const { bundle } = await getDashboardAnalyticsCached(
+  const { bundle } = await getDashboardAnalyticsCached(
     userId,
     timezone,
     presetQuery,
@@ -274,6 +315,18 @@ async function SpendingByCategorySection({
     fallbackPreset
   )
 
+  const rows = bundle.categoryAnalytics.debits.items.map(item => ({
+    id: item.categoryId,
+    name: item.categoryName,
+    amount: item.amountExact,
+    percentage: item.percentage,
+    subcategories: item.subcategories.map(sub => ({
+      id: sub.subcategoryId,
+      name: sub.subcategoryName,
+      amount: sub.amountExact,
+      percentage: sub.percentageOfCategory,
+    })),
+  }))
   const rows = bundle.categoryAnalytics.debits.items.map(item => ({
     id: item.categoryId,
     name: item.categoryName,
@@ -316,7 +369,17 @@ async function UpcomingBillsSection({
   userId: string
   timezone: string
 }) {
+async function UpcomingBillsSection({
+  userId,
+  timezone,
+}: {
+  userId: string
+  timezone: string
+}) {
   const commitmentsData = await listDashboardCommitments(userId, timezone)
+  const overdue = commitmentsData.items.filter(i => i.derivedState === "OVERDUE")
+  const upcoming = commitmentsData.items.filter(i => i.derivedState !== "OVERDUE").slice(0, 5)
+  const items = [...overdue, ...upcoming]
   const overdue = commitmentsData.items.filter(i => i.derivedState === "OVERDUE")
   const upcoming = commitmentsData.items.filter(i => i.derivedState !== "OVERDUE").slice(0, 5)
   const items = [...overdue, ...upcoming]
@@ -413,6 +476,13 @@ async function RecentTransactionsSection({
   userId: string
   timezone: string
 }) {
+async function RecentTransactionsSection({
+  userId,
+  timezone,
+}: {
+  userId: string
+  timezone: string
+}) {
   const recentTransactions = await db.transaction.findMany({
     where: { userId, voidedAt: null },
     orderBy: [{ transactionDate: "desc" }, { id: "desc" }],
@@ -425,6 +495,7 @@ async function RecentTransactionsSection({
       fundName: true,
       transactionDate: true,
       account: { select: { name: true } },
+      category: { select: { name: true } },
       category: { select: { name: true } },
       subcategory: { select: { name: true } },
     },
@@ -531,6 +602,45 @@ export default async function DashboardPage({
           </>
         }
       />
+    <div className="space-y-10">
+      <PageHeader
+        title="Dashboard"
+        actions={
+          <>
+            <div className="inline-flex items-center rounded-[8px] bg-[var(--surface)] p-1 border border-[var(--border)]">
+              {(
+                [
+                  ["LAST_3_MONTHS", "3M"],
+                  ["LAST_6_MONTHS", "6M"],
+                  ["LAST_12_MONTHS", "12M"],
+                  ["ALL_TIME", "All"],
+                ] as const
+              ).map(([val, label]) => {
+                const active = activePreset === val
+                return (
+                  <Link
+                    key={val}
+                    href={`/?period=${val}`}
+                    className={`rounded-[6px] px-2.5 py-1 text-xs font-medium no-underline transition-colors ${
+                      active
+                        ? "bg-[var(--surface-elevated)] text-[var(--text)]"
+                        : "text-[var(--text-secondary)] hover:text-[var(--text)]"
+                    }`}
+                  >
+                    {label}
+                  </Link>
+                )
+              })}
+            </div>
+            <Button asChild size="sm">
+              <Link href="/transactions?add=1">
+                <Plus className="h-4 w-4" />
+                Add
+              </Link>
+            </Button>
+          </>
+        }
+      />
 
       <Suspense fallback={null}>
         <DashboardModalsAndBanner
@@ -542,6 +652,30 @@ export default async function DashboardPage({
         />
       </Suspense>
 
+      {/* 1. Hero Net Worth */}
+      <Suspense
+        fallback={
+          <div className="rounded-[12px] bg-[var(--surface)] p-6 space-y-4">
+            <Skeleton className="h-4 w-24" />
+            <Skeleton className="h-10 w-52" />
+            <Skeleton className="h-4 w-80" />
+          </div>
+        }
+      >
+        <HeroNetWorthSection userId={ctx.userId} timezone={ctx.timezone} />
+      </Suspense>
+
+      {/* 2. Period Summary (3 numbers in one row separated by thin dividers) */}
+      <Suspense
+        fallback={
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-6 py-4 border-t border-b border-[var(--border)]">
+            <Skeleton className="h-12 w-36" />
+            <Skeleton className="h-12 w-36" />
+            <Skeleton className="h-12 w-36" />
+          </div>
+        }
+      >
+        <PeriodSummaryRow
       {/* 1. Hero Net Worth */}
       <Suspense
         fallback={
@@ -586,13 +720,30 @@ export default async function DashboardPage({
             customEnd={query.endDate}
             fallbackPreset={ctx.preferences.defaultDashboardPeriod}
           />
+      {/* 3. Two columns: Spending by category & Upcoming bills */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-10">
+        <Suspense fallback={<ListRowsSkeleton rows={5} />}>
+          <SpendingByCategorySection
+            userId={ctx.userId}
+            timezone={ctx.timezone}
+            presetQuery={query.period}
+            customStart={query.startDate}
+            customEnd={query.endDate}
+            fallbackPreset={ctx.preferences.defaultDashboardPeriod}
+          />
         </Suspense>
+
+        <Suspense fallback={<ListRowsSkeleton rows={5} />}>
+          <UpcomingBillsSection userId={ctx.userId} timezone={ctx.timezone} />
 
         <Suspense fallback={<ListRowsSkeleton rows={5} />}>
           <UpcomingBillsSection userId={ctx.userId} timezone={ctx.timezone} />
         </Suspense>
       </div>
 
+      {/* 4. Cash Flow Bar Chart */}
+      <Suspense fallback={<Skeleton className="h-64 w-full" />}>
+        <DashboardCashFlowSection
       {/* 4. Cash Flow Bar Chart */}
       <Suspense fallback={<Skeleton className="h-64 w-full" />}>
         <DashboardCashFlowSection
@@ -605,6 +756,10 @@ export default async function DashboardPage({
         />
       </Suspense>
 
+      {/* 5. Recent Transactions */}
+      <Suspense fallback={<ListRowsSkeleton rows={6} />}>
+        <RecentTransactionsSection userId={ctx.userId} timezone={ctx.timezone} />
+      </Suspense>
       {/* 5. Recent Transactions */}
       <Suspense fallback={<ListRowsSkeleton rows={6} />}>
         <RecentTransactionsSection userId={ctx.userId} timezone={ctx.timezone} />

@@ -18,6 +18,8 @@ import { MonthlyValuationModal } from "@/components/monthly-valuation-modal"
 import { StatusBanner } from "@/components/status-banner"
 import { Money } from "@/components/ui/money"
 import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, PageHeader, Section, SectionHeader } from "@/components/ui/primitives"
+import { Money } from "@/components/ui/money"
+import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, PageHeader, Section, SectionHeader } from "@/components/ui/primitives"
 import { ChartCardSkeleton, FormCardSkeleton, ListCardSkeleton, MetricGridSkeleton } from "@/components/ui/skeletons"
 import { db } from "@/lib/db"
 import { requireAuthenticatedContext } from "@/lib/services/auth.service"
@@ -49,6 +51,24 @@ async function MonthlyValuationHeaderTrigger({
   )
 }
 
+async function MonthlyValuationHeaderTrigger({
+  userId,
+  timezone,
+}: {
+  userId: string
+  timezone: string
+}) {
+  const popupData = await getMonthlyValuationPopupData(userId, timezone, { forceLoad: true })
+  if (!popupData) return null
+  return (
+    <MonthlyValuationModal
+      data={popupData}
+      autoOpen={false}
+      triggerLabel="Monthly Valuation Update"
+    />
+  )
+}
+
 async function InvestmentsPortfolioSection({
   userId,
   timezone,
@@ -61,6 +81,7 @@ async function InvestmentsPortfolioSection({
   const todayStr = localToday(timezone)
   const period = query.period || "LAST_6_MONTHS"
 
+  const portfolio = await getInvestmentsPortfolioWorkspace(userId, timezone, { period })
   const portfolio = await getInvestmentsPortfolioWorkspace(userId, timezone, { period })
 
   const editingInv = query.editInv
@@ -166,6 +187,19 @@ async function InvestmentsPortfolioSection({
             {summary.activeCount} active · Valued {summary.latestValuationDateStr ?? "—"}
           </span>
         </div>
+        <div className="pt-4 border-t border-[var(--border)] flex flex-wrap items-center gap-x-8 gap-y-2 text-sm">
+          <div className="flex items-baseline gap-2">
+            <span className="text-[13px] text-[var(--muted)]">Cost basis</span>
+            <Money value={summary.totalKnownCostBasis} className="font-medium" />
+          </div>
+          <div className="flex items-baseline gap-2">
+            <span className="text-[13px] text-[var(--muted)]">Monthly change</span>
+            <Money value={summary.monthlyValueChange} signed tone="auto" className="font-medium" />
+          </div>
+          <span className="text-xs text-[var(--muted)]">
+            {summary.activeCount} active · Valued {summary.latestValuationDateStr ?? "—"}
+          </span>
+        </div>
       </div>
 
       {/* 2. Register / Edit Individual Investment */}
@@ -247,11 +281,18 @@ async function InvestmentsPortfolioSection({
             className="grid grid-cols-2 sm:grid-cols-4 items-center gap-2 w-full lg:w-auto lg:min-w-[560px]"
           >
             <select name="invType" defaultValue={query.invType ?? ""}>
+          <form
+            method="GET"
+            action="/investments"
+            className="grid grid-cols-2 sm:grid-cols-4 items-center gap-2 w-full lg:w-auto lg:min-w-[560px]"
+          >
+            <select name="invType" defaultValue={query.invType ?? ""}>
               <option value="">All types</option>
               {Object.entries(INVESTMENT_TYPE_LABELS).map(([val, label]) => (
                 <option key={val} value={val}>{label}</option>
               ))}
             </select>
+            <select name="invStatus" defaultValue={query.invStatus ?? ""}>
             <select name="invStatus" defaultValue={query.invStatus ?? ""}>
               <option value="">All statuses</option>
               <option value="ACTIVE">Active</option>
@@ -259,9 +300,18 @@ async function InvestmentsPortfolioSection({
               <option value="ARCHIVED">Archived</option>
             </select>
             <select name="valStatus" defaultValue={query.valStatus ?? ""}>
+            <select name="valStatus" defaultValue={query.valStatus ?? ""}>
               <option value="">All valuations</option>
               <option value="STALE">Needs update / new SIP</option>
             </select>
+            <div className="flex items-center gap-1.5">
+              <Button type="submit" variant="secondary" className="flex-1">Filter</Button>
+              {(query.invType || query.invStatus || query.valStatus) && (
+                <Button asChild variant="ghost" size="sm">
+                  <Link href="/investments">Reset</Link>
+                </Button>
+              )}
+            </div>
             <div className="flex items-center gap-1.5">
               <Button type="submit" variant="secondary" className="flex-1">Filter</Button>
               {(query.invType || query.invStatus || query.valStatus) && (
@@ -784,6 +834,9 @@ async function InvestmentsContributionsSection({
                           <label className="inline-flex items-center gap-1 text-[10px] text-[var(--muted)] cursor-pointer" title="Uncheck if this amount is already included in the holding's invested amount">
                             <input type="checkbox" name="applyCostBasisAdjustment" defaultChecked className="min-h-0 h-3 w-3" />
                             Add to invested amount
+                          <label className="inline-flex items-center gap-1 text-[10px] text-[var(--muted)] cursor-pointer" title="Uncheck if this amount is already included in the holding's invested amount">
+                            <input type="checkbox" name="applyCostBasisAdjustment" defaultChecked className="min-h-0 h-3 w-3" />
+                            Add to invested amount
                           </label>
                           <Button type="submit" size="sm" variant="ghost">Link</Button>
                         </form>
@@ -828,6 +881,23 @@ export default async function InvestmentsPage({
 
   return (
     <div className="space-y-6">
+      <PageHeader
+        title="Investments"
+        subtitle="Track holdings, market valuations, and SIP contributions."
+        actions={
+          <>
+            <Suspense fallback={null}>
+              <MonthlyValuationHeaderTrigger userId={ctx.userId} timezone={ctx.timezone} />
+            </Suspense>
+            <Button asChild variant="secondary" size="sm">
+              <a href="https://www.mfcentral.com/" target="_blank" rel="noreferrer">
+                Open MFCentral
+                <ExternalLink className="h-3.5 w-3.5" />
+              </a>
+            </Button>
+          </>
+        }
+      />
       <PageHeader
         title="Investments"
         subtitle="Track holdings, market valuations, and SIP contributions."
