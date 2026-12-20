@@ -4,17 +4,32 @@ import Link from "next/link"
 import { useCallback, useState } from "react"
 import {
   CategoryOverviewChartCard,
+  MonthlyDeltaLineChartCard,
   MultiCategoryTrendChart,
 } from "@/components/charts/financial-charts"
-import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/primitives"
-import { ChartCardSkeleton, LedgerTableSkeleton } from "@/components/ui/skeletons"
+import { CustomSelect } from "@/components/ui/custom-select"
+import { Money } from "@/components/ui/money"
+import {
+  Button,
+  EmptyState,
+  PageHeader,
+  Section,
+  SectionHeader,
+  Skeleton,
+} from "@/components/ui/primitives"
+import { LedgerTableSkeleton } from "@/components/ui/skeletons"
 import type {
   AnalyticsPreset,
   CategoryBreakdownItem,
+  MonthlySeriesPoint,
 } from "@/lib/services/analytics.service"
 import { formatINR, type ComparisonMetric } from "@/lib/utils"
 
-const analyticsCache = new Map<string, CategoryAnalyticsPayload>()
+export interface CashFlowDeltaPayload {
+  series: MonthlySeriesPoint[]
+  averageMonthlyDeltaNumber: number
+  averageMonthlyDelta: string
+}
 
 export interface CategoryAnalyticsPayload {
   range: {
@@ -28,7 +43,10 @@ export interface CategoryAnalyticsPayload {
     monthlyCategoryTrends: Array<Record<string, string | number>>
     topDebitCategories: Array<{ id: string; name: string; color: string }>
   }
+  cashFlow?: CashFlowDeltaPayload
 }
+
+const analyticsCache = new Map<string, CategoryAnalyticsPayload>()
 
 function ComparisonDelta({ metric }: { metric: ComparisonMetric }) {
   if (metric.note === "zero_baseline") {
@@ -36,40 +54,42 @@ function ComparisonDelta({ metric }: { metric: ComparisonMetric }) {
   }
 
   const diffNum = Number(metric.absoluteDiff)
-  const isLess = diffNum < 0
-  const isMore = diffNum > 0
   const pctNum = metric.percentChange !== null ? Math.abs(Number(metric.percentChange)) : null
 
-  if (isLess) {
+  if (diffNum < 0) {
     return (
       <span className="inline-flex items-center justify-end gap-1 text-[var(--credit)] font-medium">
         <span>↓ {formatINR(Math.abs(diffNum))}</span>
-        {pctNum !== null && <span className="text-[11px]">(↓ {pctNum.toFixed(1)}%)</span>}
+        {pctNum !== null && <span className="text-[11px]">({pctNum.toFixed(0)}%)</span>}
       </span>
     )
   }
 
-  if (isMore) {
+  if (diffNum > 0) {
     return (
       <span className="inline-flex items-center justify-end gap-1 text-[var(--debit)] font-medium">
         <span>↑ {formatINR(diffNum)}</span>
-        {pctNum !== null && <span className="text-[11px]">(↑ {pctNum.toFixed(1)}%)</span>}
+        {pctNum !== null && <span className="text-[11px]">({pctNum.toFixed(0)}%)</span>}
       </span>
     )
   }
 
-  return (
-    <span className="inline-flex items-center justify-end gap-1 text-[var(--muted)]">
-      <span>{formatINR(0)}</span>
-      {pctNum !== null && <span className="text-[11px]">(0.0%)</span>}
-    </span>
-  )
+  return <span className="text-[var(--muted)]">—</span>
 }
+
+const PRESETS: Array<{ value: AnalyticsPreset; label: string }> = [
+  { value: "LAST_3_MONTHS", label: "3M" },
+  { value: "LAST_6_MONTHS", label: "6M" },
+  { value: "LAST_12_MONTHS", label: "12M" },
+  { value: "ALL_TIME", label: "All" },
+  { value: "CUSTOM", label: "Custom" },
+]
 
 export function AnalyticsPageClient({
   accounts,
   initialRange,
   initialAnalytics,
+  initialCashFlow,
   initialAccountId = "",
 }: {
   accounts: Array<{ id: string; name: string }>
@@ -79,6 +99,7 @@ export function AnalyticsPageClient({
     endDateStr: string
   }
   initialAnalytics: CategoryAnalyticsPayload["data"]
+  initialCashFlow: CashFlowDeltaPayload
   initialAccountId?: string
 }) {
   const [preset, setPreset] = useState<AnalyticsPreset>(initialRange.preset)
@@ -88,13 +109,14 @@ export function AnalyticsPageClient({
 
   const [range, setRange] = useState(initialRange)
   const [analytics, setAnalytics] = useState(initialAnalytics)
+  const [cashFlow, setCashFlow] = useState<CashFlowDeltaPayload>(initialCashFlow)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   const fetchAnalytics = useCallback(
     async (nextPreset: AnalyticsPreset, nextStart: string, nextEnd: string, nextAccountId: string) => {
       if (nextPreset === "CUSTOM" && (!nextStart || !nextEnd)) return
-      const qs = new URLSearchParams({ scope: "categories", preset: nextPreset })
+      const qs = new URLSearchParams({ scope: "insights", preset: nextPreset })
       if (nextPreset === "CUSTOM") {
         qs.set("startDate", nextStart)
         qs.set("endDate", nextEnd)
@@ -106,6 +128,7 @@ export function AnalyticsPageClient({
       if (cached) {
         setRange(cached.range)
         setAnalytics(cached.data)
+        if (cached.cashFlow) setCashFlow(cached.cashFlow)
       } else {
         setLoading(true)
       }
@@ -117,6 +140,7 @@ export function AnalyticsPageClient({
         analyticsCache.set(cacheKey, json)
         setRange(json.range)
         setAnalytics(json.data)
+        if (json.cashFlow) setCashFlow(json.cashFlow)
 
         const urlParams = new URLSearchParams()
         urlParams.set("period", nextPreset)
@@ -137,225 +161,168 @@ export function AnalyticsPageClient({
     []
   )
 
-  function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault()
-    fetchAnalytics(preset, startDate, endDate, accountId)
-  }
-
-  function handlePresetQuickChange(nextPreset: AnalyticsPreset) {
+  function handlePresetSelect(nextPreset: AnalyticsPreset) {
     setPreset(nextPreset)
     if (nextPreset !== "CUSTOM") {
       fetchAnalytics(nextPreset, startDate, endDate, accountId)
     }
   }
 
-  const chartKeySuffix = `${range.preset}-${range.startDateStr}-${range.endDateStr}-${accountId}`
-
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
-        <div>
-          <h1 className="text-2xl sm:text-[28px] font-bold tracking-tight">
-            Category &amp; Subcategory Analytics
-          </h1>
-          <p className="text-sm text-[var(--muted)] mt-1">
-            Category breakdown, trends, and month-over-month comparisons.
-          </p>
-        </div>
+    <div className="space-y-10">
+      <PageHeader
+        title="Insights"
+        subtitle={`${range.startDateStr} to ${range.endDateStr}`}
+        actions={
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2 w-full sm:w-auto">
+            <div className="inline-flex items-center justify-between sm:justify-start rounded-[8px] bg-[var(--surface)] p-1 border border-[var(--border)] overflow-x-auto scrollbar-none">
+              {PRESETS.map(p => {
+                const active = preset === p.value
+                return (
+                  <button
+                    key={p.value}
+                    type="button"
+                    onClick={() => handlePresetSelect(p.value)}
+                    className={`rounded-[6px] px-2.5 py-1.5 sm:py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+                      active
+                        ? "bg-[var(--surface-elevated)] text-[var(--text)]"
+                        : "text-[var(--text-secondary)] hover:text-[var(--text)]"
+                    }`}
+                  >
+                    {p.label}
+                  </button>
+                )
+              })}
+            </div>
 
-        <form onSubmit={handleSubmit} className="flex flex-wrap items-end gap-2">
-          <label className="field">
-            Period
-            <select
-              name="period"
-              value={preset}
-              onChange={e => handlePresetQuickChange(e.target.value as AnalyticsPreset)}
-            >
-              <option value="LAST_3_MONTHS">Last 3 months</option>
-              <option value="LAST_6_MONTHS">Last 6 months</option>
-              <option value="LAST_12_MONTHS">Last 12 months</option>
-              <option value="ALL_TIME">All time</option>
-              <option value="CUSTOM">Custom range</option>
-            </select>
+            <div className="w-full sm:w-44">
+              <CustomSelect
+                value={accountId}
+                onValueChange={nextAcc => {
+                  setAccountId(nextAcc)
+                  if (preset !== "CUSTOM") {
+                    fetchAnalytics(preset, startDate, endDate, nextAcc)
+                  }
+                }}
+                options={[
+                  { value: "", label: "All accounts" },
+                  ...accounts.map(a => ({ value: a.id, label: a.name })),
+                ]}
+              />
+            </div>
+          </div>
+        }
+      />
+
+      {preset === "CUSTOM" && (
+        <form
+          onSubmit={e => {
+            e.preventDefault()
+            fetchAnalytics("CUSTOM", startDate, endDate, accountId)
+          }}
+          className="flex flex-wrap items-end gap-3"
+        >
+          <label className="field flex-1 sm:flex-none sm:w-44">
+            Start date
+            <input type="date" value={startDate} onChange={e => setStartDate(e.target.value)} />
           </label>
-          {preset === "CUSTOM" && (
-            <>
-              <label className="field">
-                Start Date
-                <input
-                  type="date"
-                  value={startDate}
-                  onChange={e => setStartDate(e.target.value)}
-                />
-              </label>
-              <label className="field">
-                End Date
-                <input
-                  type="date"
-                  value={endDate}
-                  onChange={e => setEndDate(e.target.value)}
-                />
-              </label>
-            </>
-          )}
-          <label className="field">
-            Account Filter
-            <select
-              name="account"
-              value={accountId}
-              onChange={e => {
-                const nextAcc = e.target.value
-                setAccountId(nextAcc)
-                if (preset !== "CUSTOM") {
-                  fetchAnalytics(preset, startDate, endDate, nextAcc)
-                }
-              }}
-            >
-              <option value="">All accounts</option>
-              {accounts.map(a => (
-                <option key={a.id} value={a.id}>
-                  {a.name}
-                </option>
-              ))}
-            </select>
+          <label className="field flex-1 sm:flex-none sm:w-44">
+            End date
+            <input type="date" value={endDate} onChange={e => setEndDate(e.target.value)} />
           </label>
           <Button type="submit" size="sm" disabled={loading}>
-            {loading ? "Updating..." : "Apply"}
+            Apply
           </Button>
         </form>
-      </div>
-
-      {error && (
-        <p className="text-sm text-[var(--debit)] m-0">{error}</p>
       )}
 
+      {error && <p className="text-sm text-[var(--debit)] m-0">{error}</p>}
+
       {loading ? (
-        <div className="space-y-6">
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <ChartCardSkeleton height="h-56" />
-            <ChartCardSkeleton height="h-56" />
-          </div>
-          <Card>
-            <CardContent className="pt-5">
-              <LedgerTableSkeleton rows={6} />
-            </CardContent>
-          </Card>
+        <div className="space-y-8">
+          <Skeleton className="h-64 w-full" />
+          <LedgerTableSkeleton rows={6} />
         </div>
       ) : (
-        <>
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div className="space-y-10 outflow-reveal">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-10">
             <CategoryOverviewChartCard
-              key={`DEBIT-${chartKeySuffix}`}
               direction="DEBIT"
-              initialPreset={range.preset}
-              initialStart={range.startDateStr}
-              initialEnd={range.endDateStr}
               initialTotalExact={analytics.debits.totalExact}
               initialItems={analytics.debits.items}
-              accountId={accountId || undefined}
             />
             <CategoryOverviewChartCard
-              key={`CREDIT-${chartKeySuffix}`}
               direction="CREDIT"
-              initialPreset={range.preset}
-              initialStart={range.startDateStr}
-              initialEnd={range.endDateStr}
               initialTotalExact={analytics.credits.totalExact}
               initialItems={analytics.credits.items}
-              accountId={accountId || undefined}
             />
           </div>
+
+          <MonthlyDeltaLineChartCard
+            initialSeries={cashFlow.series}
+            initialAverageNumber={cashFlow.averageMonthlyDeltaNumber}
+            initialAverageExact={cashFlow.averageMonthlyDelta}
+          />
 
           <MultiCategoryTrendChart
             data={analytics.monthlyCategoryTrends}
             categories={analytics.topDebitCategories}
           />
 
-          <Card>
-            <CardHeader>
-              <CardTitle>Category comparison</CardTitle>
-              <CardDescription>
-                {range.startDateStr} to {range.endDateStr}
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              {analytics.debits.items.length === 0 ? (
-                <p className="py-6 text-center text-xs text-[var(--muted)]">
-                  No debit category data for the selected range.
-                </p>
-              ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-xs border-collapse">
-                    <thead>
-                      <tr className="border-b border-[var(--border)] text-left text-[var(--muted)]">
-                        <th className="py-2 pr-3">Category</th>
-                        <th className="py-2 px-3 text-right">Period Total</th>
-                        <th className="py-2 px-3 text-right">Share</th>
-                        <th className="py-2 px-3 text-right">Curr Mo vs Prev Mo</th>
-                        <th className="py-2 px-3 text-right">Curr Mo vs Prev 3M Avg</th>
-                        <th className="py-2 pl-3">Subcategory Breakdown</th>
+          <Section>
+            <SectionHeader title="Category comparison" />
+            {analytics.debits.items.length === 0 ? (
+              <EmptyState
+                message="No spending data for this period."
+                action={
+                  <Button asChild size="sm">
+                    <Link href="/transactions?add=1">Add transaction</Link>
+                  </Button>
+                }
+              />
+            ) : (
+              <div className="overflow-x-auto -mx-4 px-4 sm:mx-0 sm:px-0">
+                <table className="w-full text-sm border-collapse">
+                  <thead className="sticky top-0 bg-[var(--bg)]">
+                    <tr className="border-b border-[var(--border)] text-left text-xs text-[var(--muted)]">
+                      <th className="py-2.5 pr-4 font-medium">Category</th>
+                      <th className="py-2.5 px-4 text-right font-medium">Total</th>
+                      <th className="py-2.5 px-4 text-right font-medium">Share</th>
+                      <th className="py-2.5 px-4 text-right font-medium">vs Prev mo</th>
+                      <th className="py-2.5 pl-4 text-right font-medium">vs Prev 3M avg</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--border)]">
+                    {analytics.debits.items.map(cat => (
+                      <tr key={cat.categoryId} className="hover:bg-[var(--hover-bg)]">
+                        <td className="py-3 pr-4 font-medium whitespace-nowrap">
+                          <Link
+                            href={`/transactions?category=${cat.categoryId}`}
+                            className="text-[var(--text)] hover:text-[var(--primary)] no-underline"
+                          >
+                            {cat.categoryName}
+                          </Link>
+                        </td>
+                        <td className="py-3 px-4 text-right whitespace-nowrap">
+                          <Money value={cat.amountExact} className="font-medium" />
+                        </td>
+                        <td className="py-3 px-4 text-right tabular-nums text-[var(--muted)]">
+                          {Number(cat.percentage).toFixed(0)}%
+                        </td>
+                        <td className="py-3 px-4 text-right tabular-nums text-xs whitespace-nowrap">
+                          <ComparisonDelta metric={cat.vsPrevMonth} />
+                        </td>
+                        <td className="py-3 pl-4 text-right tabular-nums text-xs whitespace-nowrap">
+                          <ComparisonDelta metric={cat.vsPrev3Avg} />
+                        </td>
                       </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[var(--border)]">
-                      {analytics.debits.items.map(cat => (
-                        <tr key={cat.categoryId}>
-                          <td className="py-3 pr-3 font-semibold whitespace-nowrap">
-                            <Link
-                              href={`/transactions?category=${cat.categoryId}`}
-                              className="inline-flex items-center gap-2 text-[var(--text)] hover:text-[var(--primary)] no-underline"
-                            >
-                              <span
-                                aria-hidden="true"
-                                className="h-2.5 w-2.5 rounded-full"
-                                style={{ backgroundColor: cat.color }}
-                              />
-                              {cat.categoryName}
-                            </Link>
-                          </td>
-                          <td className="py-3 px-3 text-right tabular-nums font-semibold">
-                            {formatINR(cat.amountExact)}
-                          </td>
-                          <td className="py-3 px-3 text-right tabular-nums">{cat.percentage}%</td>
-                          <td className="py-3 px-3 text-right tabular-nums whitespace-nowrap">
-                            <ComparisonDelta metric={cat.vsPrevMonth} />
-                          </td>
-                          <td className="py-3 px-3 text-right tabular-nums whitespace-nowrap">
-                            <ComparisonDelta metric={cat.vsPrev3Avg} />
-                          </td>
-                          <td className="py-3 pl-3">
-                            <div className="flex flex-wrap gap-1.5">
-                              {cat.subcategories.map(sub => (
-                                <Link
-                                  key={sub.subcategoryId}
-                                  href={`/transactions?category=${cat.categoryId}&subcategory=${sub.subcategoryId}`}
-                                  className="no-underline"
-                                >
-                                  <Badge tone="neutral">
-                                    {sub.subcategoryName}: {formatINR(sub.amountExact)} ({sub.percentageOfCategory}%)
-                                  </Badge>
-                                </Link>
-                              ))}
-                            </div>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-              <div className="mt-4 flex flex-wrap items-center gap-4 border-t border-[var(--border)] pt-3 text-xs text-[var(--muted)]">
-                <span className="inline-flex items-center gap-1.5">
-                  <span aria-hidden="true" className="h-2.5 w-2.5 rounded-full bg-[var(--credit)]" />
-                  Green is reduced cost compared to previous month.
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <span aria-hidden="true" className="h-2.5 w-2.5 rounded-full bg-[var(--debit)]" />
-                  Red is increased cost compared to previous month.
-                </span>
+                    ))}
+                  </tbody>
+                </table>
               </div>
-            </CardContent>
-          </Card>
-        </>
+            )}
+          </Section>
+        </div>
       )}
     </div>
   )

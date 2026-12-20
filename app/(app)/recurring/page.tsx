@@ -5,7 +5,7 @@ import { AlertTriangle, CalendarClock, CheckCircle2, Edit3, PauseCircle, PlayCir
 import { manageRecurring, saveRecurring } from "@/app/actions"
 import { IdempotencyInput } from "@/components/idempotency-input"
 import { StatusBanner } from "@/components/status-banner"
-import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/primitives"
+import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, PageHeader } from "@/components/ui/primitives"
 import { FormCardSkeleton, ListCardSkeleton } from "@/components/ui/skeletons"
 import { db } from "@/lib/db"
 import { requireAuthenticatedContext } from "@/lib/services/auth.service"
@@ -563,12 +563,10 @@ export default async function RecurringPage({
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight">Recurring Payments &amp; Reminders</h1>
-        <p className="text-sm font-normal text-[var(--muted)] mt-1">
-          Manage scheduled bills, subscriptions, SIPs, and monthly reminders.
-        </p>
-      </div>
+      <PageHeader
+        title="Recurring"
+        subtitle="Manage scheduled bills, subscriptions, SIPs, and monthly reminders."
+      />
 
       <StatusBanner saved={query.saved} error={query.error} />
 
@@ -580,7 +578,9 @@ export default async function RecurringPage({
           </div>
         }
       >
-        <RecurringContent userId={ctx.userId} timezone={ctx.timezone} query={query} />
+        <div className="space-y-6 outflow-reveal">
+          <RecurringContent userId={ctx.userId} timezone={ctx.timezone} query={query} />
+        </div>
       </Suspense>
     </div>
   )

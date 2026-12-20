@@ -16,7 +16,8 @@ import {
 import { IdempotencyInput } from "@/components/idempotency-input"
 import { MonthlyValuationModal } from "@/components/monthly-valuation-modal"
 import { StatusBanner } from "@/components/status-banner"
-import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/primitives"
+import { Money } from "@/components/ui/money"
+import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, PageHeader, Section, SectionHeader } from "@/components/ui/primitives"
 import { ChartCardSkeleton, FormCardSkeleton, ListCardSkeleton, MetricGridSkeleton } from "@/components/ui/skeletons"
 import { db } from "@/lib/db"
 import { requireAuthenticatedContext } from "@/lib/services/auth.service"
@@ -30,6 +31,24 @@ import { queryTransactionsPage } from "@/lib/services/transactions.service"
 import { formatLocalDate, fromDbDate, localToday } from "@/lib/timezone"
 import { formatINR, formatShortDueDate } from "@/lib/utils"
 
+async function MonthlyValuationHeaderTrigger({
+  userId,
+  timezone,
+}: {
+  userId: string
+  timezone: string
+}) {
+  const popupData = await getMonthlyValuationPopupData(userId, timezone, { forceLoad: true })
+  if (!popupData) return null
+  return (
+    <MonthlyValuationModal
+      data={popupData}
+      autoOpen={false}
+      triggerLabel="Monthly Valuation Update"
+    />
+  )
+}
+
 async function InvestmentsPortfolioSection({
   userId,
   timezone,
@@ -42,10 +61,7 @@ async function InvestmentsPortfolioSection({
   const todayStr = localToday(timezone)
   const period = query.period || "LAST_6_MONTHS"
 
-  const [portfolio, popupData] = await Promise.all([
-    getInvestmentsPortfolioWorkspace(userId, timezone, { period }),
-    getMonthlyValuationPopupData(userId, timezone, { forceLoad: true }),
-  ])
+  const portfolio = await getInvestmentsPortfolioWorkspace(userId, timezone, { period })
 
   const editingInv = query.editInv
     ? portfolio.items.find(i => i.id === query.editInv) ?? null
@@ -65,12 +81,7 @@ async function InvestmentsPortfolioSection({
   const moChangeIsNeg = summary.monthlyValueChange.startsWith("-")
 
   return (
-    <div className="space-y-6">
-      {popupData && (
-        <div className="flex justify-end -mt-2">
-          <MonthlyValuationModal data={popupData} autoOpen={false} triggerLabel="Monthly Valuation Update" />
-        </div>
-      )}
+    <div className="space-y-6 outflow-reveal">
 
       <Card>
         <CardContent className="pt-4">
@@ -103,81 +114,57 @@ async function InvestmentsPortfolioSection({
         </CardContent>
       </Card>
 
-      {/* 1. Portfolio Overview */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 tabular-nums">
-        <Card>
-          <CardHeader className="pb-1">
-            <CardDescription>
-              {summary.hasEstimatedPortfolioValue
-                ? "Estimated Current Value"
-                : "Total Portfolio Value"}
-            </CardDescription>
-            <CardTitle className="text-2xl font-bold text-[var(--credit)]">
-              {formatINR(
-                summary.hasEstimatedPortfolioValue
-                  ? summary.totalEstimatedPortfolioValue
-                  : summary.totalPortfolioValue
+      {/* 1. Headline Portfolio Value */}
+      <div className="rounded-[12px] bg-[var(--surface)] p-6 space-y-5">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <p className="text-[13px] font-medium text-[var(--text-secondary)] m-0">Portfolio value</p>
+            <div className="mt-1.5 flex items-baseline gap-2">
+              <Money
+                value={
+                  summary.hasEstimatedPortfolioValue
+                    ? summary.totalEstimatedPortfolioValue
+                    : summary.totalPortfolioValue
+                }
+                className="text-3xl sm:text-4xl font-semibold tracking-tight"
+              />
+              {summary.hasEstimatedPortfolioValue && (
+                <span className="text-xs text-[var(--muted)]">est.</span>
               )}
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="text-xs text-[var(--muted)]">
-            {summary.hasEstimatedPortfolioValue
-              ? `Confirmed: ${formatINR(summary.totalPortfolioValue)} · ${summary.pendingValuationCount} awaiting update`
-              : `${summary.activeCount} active · Last valued ${summary.latestValuationDateStr ?? "—"}`}
-          </CardContent>
-        </Card>
+            </div>
+          </div>
+          {summary.unrealisedGainLoss !== null && (
+            <div className="text-right">
+              <span className="text-xs text-[var(--muted)] block">Unrealised gain / loss</span>
+              <Money
+                value={summary.unrealisedGainLoss}
+                signed
+                tone="auto"
+                className="text-lg font-semibold"
+              />
+              {summary.absoluteReturnPct !== null && (
+                <span className="text-xs text-[var(--muted)] ml-1.5 tabular-nums">
+                  ({Number(summary.absoluteReturnPct) >= 0 ? "+" : ""}
+                  {summary.absoluteReturnPct}%)
+                </span>
+              )}
+            </div>
+          )}
+        </div>
 
-        <Card>
-          <CardHeader className="pb-1">
-            <CardDescription>Total Current Cost Basis</CardDescription>
-            <CardTitle className="text-2xl font-bold">{formatINR(summary.totalKnownCostBasis)}</CardTitle>
-          </CardHeader>
-          <CardContent className="text-xs text-[var(--muted)]">
-            {summary.missingCostBasisCount > 0
-              ? `${summary.missingCostBasisCount} holding(s) missing cost basis`
-              : `Withdrawals (period): ${formatINR(summary.totalWithdrawalsInPeriod)}`}
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader className="pb-1">
-            <CardDescription>Unrealised Gain / Loss</CardDescription>
-            <CardTitle
-              className={`text-2xl font-bold ${
-                summary.unrealisedGainLoss === null
-                  ? ""
-                  : gainIsNeg
-                    ? "text-[var(--debit)]"
-                    : "text-[var(--credit)]"
-              }`}
-            >
-              {summary.unrealisedGainLoss !== null
-                ? formatINR(summary.unrealisedGainLoss, { signed: true })
-                : "Unavailable"}
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="text-xs text-[var(--muted)]">
-            {summary.absoluteReturnPct !== null
-              ? `Absolute return: ${Number(summary.absoluteReturnPct) >= 0 ? "+" : ""}${summary.absoluteReturnPct}%`
-              : "Add cost basis to compute return %"}
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader className="pb-1">
-            <CardDescription>Monthly Value Change</CardDescription>
-            <CardTitle
-              className={`text-2xl font-bold ${moChangeIsNeg ? "text-[var(--debit)]" : "text-[var(--credit)]"}`}
-            >
-              {formatINR(summary.monthlyValueChange, { signed: true })}
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="text-xs text-[var(--muted)]">
-            {summary.pendingValuationCount > 0
-              ? `${summary.pendingValuationCount} holding(s) pending valuation`
-              : "All active holdings up-to-date"}
-          </CardContent>
-        </Card>
+        <div className="pt-4 border-t border-[var(--border)] flex flex-wrap items-center gap-x-8 gap-y-2 text-sm">
+          <div className="flex items-baseline gap-2">
+            <span className="text-[13px] text-[var(--muted)]">Cost basis</span>
+            <Money value={summary.totalKnownCostBasis} className="font-medium" />
+          </div>
+          <div className="flex items-baseline gap-2">
+            <span className="text-[13px] text-[var(--muted)]">Monthly change</span>
+            <Money value={summary.monthlyValueChange} signed tone="auto" className="font-medium" />
+          </div>
+          <span className="text-xs text-[var(--muted)]">
+            {summary.activeCount} active · Valued {summary.latestValuationDateStr ?? "—"}
+          </span>
+        </div>
       </div>
 
       {/* 2. Register / Edit Individual Investment */}
@@ -253,29 +240,35 @@ async function InvestmentsPortfolioSection({
               Update market values or inspect historical valuations per holding.
             </CardDescription>
           </div>
-          <form method="GET" action="/investments" className="grid grid-cols-1 sm:flex sm:flex-wrap items-center gap-2 w-full sm:w-auto">
-            <select name="invType" defaultValue={query.invType ?? ""} className="sm:w-auto">
+          <form
+            method="GET"
+            action="/investments"
+            className="grid grid-cols-2 sm:grid-cols-4 items-center gap-2 w-full lg:w-auto lg:min-w-[560px]"
+          >
+            <select name="invType" defaultValue={query.invType ?? ""}>
               <option value="">All types</option>
               {Object.entries(INVESTMENT_TYPE_LABELS).map(([val, label]) => (
                 <option key={val} value={val}>{label}</option>
               ))}
             </select>
-            <select name="invStatus" defaultValue={query.invStatus ?? ""} className="sm:w-auto">
+            <select name="invStatus" defaultValue={query.invStatus ?? ""}>
               <option value="">All statuses</option>
               <option value="ACTIVE">Active</option>
               <option value="CLOSED">Closed</option>
               <option value="ARCHIVED">Archived</option>
             </select>
-            <select name="valStatus" defaultValue={query.valStatus ?? ""} className="sm:w-auto">
+            <select name="valStatus" defaultValue={query.valStatus ?? ""}>
               <option value="">All valuations</option>
               <option value="STALE">Needs update / new SIP</option>
             </select>
-            <Button type="submit" variant="secondary">Filter</Button>
-            {(query.invType || query.invStatus || query.valStatus) && (
-              <Button asChild variant="ghost">
-                <Link href="/investments">Reset</Link>
-              </Button>
-            )}
+            <div className="flex items-center gap-1.5">
+              <Button type="submit" variant="secondary" className="flex-1">Filter</Button>
+              {(query.invType || query.invStatus || query.valStatus) && (
+                <Button asChild variant="ghost" size="sm">
+                  <Link href="/investments">Reset</Link>
+                </Button>
+              )}
+            </div>
           </form>
         </CardHeader>
         <CardContent>
@@ -500,7 +493,7 @@ async function InvestmentsSipSection({
   })
 
   return (
-      <Card>
+      <Card className="outflow-reveal">
         <CardHeader className="flex flex-row items-center justify-between">
           <div>
             <CardTitle>Upcoming &amp; Overdue SIP Commitments</CardTitle>
@@ -608,7 +601,7 @@ async function InvestmentsContributionsSection({
   const activeInvestments = allInvestments.filter(i => i.status === "ACTIVE")
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 outflow-reveal">
       <Card>
         <CardHeader>
           <CardTitle>Log Manual Investment Contribution</CardTitle>
@@ -787,9 +780,9 @@ async function InvestmentsContributionsSection({
                               <option key={i.id} value={i.id}>{i.name}</option>
                             ))}
                           </select>
-                          <label className="inline-flex items-center gap-1 text-[10px] text-[var(--muted)] cursor-pointer" title="Check to also add this historical amount to investment cost basis">
-                            <input type="checkbox" name="applyCostBasisAdjustment" className="min-h-0 h-3 w-3" />
-                            +Cost basis
+                          <label className="inline-flex items-center gap-1 text-[10px] text-[var(--muted)] cursor-pointer" title="Uncheck if this amount is already included in the holding's invested amount">
+                            <input type="checkbox" name="applyCostBasisAdjustment" defaultChecked className="min-h-0 h-3 w-3" />
+                            Add to invested amount
                           </label>
                           <Button type="submit" size="sm" variant="ghost">Link</Button>
                         </form>
@@ -834,22 +827,23 @@ export default async function InvestmentsPage({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">Investments, Valuations &amp; SIPs</h1>
-          <p className="text-sm text-[var(--muted)] mt-1">
-            Track holdings, market valuations, and SIP contributions.
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button asChild variant="secondary" size="sm">
-            <a href="https://www.mfcentral.com/" target="_blank" rel="noreferrer">
-              Open MFCentral
-              <ExternalLink className="h-3.5 w-3.5" />
-            </a>
-          </Button>
-        </div>
-      </div>
+      <PageHeader
+        title="Investments"
+        subtitle="Track holdings, market valuations, and SIP contributions."
+        actions={
+          <>
+            <Suspense fallback={null}>
+              <MonthlyValuationHeaderTrigger userId={ctx.userId} timezone={ctx.timezone} />
+            </Suspense>
+            <Button asChild variant="secondary" size="sm">
+              <a href="https://www.mfcentral.com/" target="_blank" rel="noreferrer">
+                Open MFCentral
+                <ExternalLink className="h-3.5 w-3.5" />
+              </a>
+            </Button>
+          </>
+        }
+      />
 
       <StatusBanner saved={query.saved} error={query.error} />
 

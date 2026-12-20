@@ -5,6 +5,7 @@ import { Card, CardContent } from "@/components/ui/primitives"
 import { ChartCardSkeleton, LedgerTableSkeleton, PageHeaderSkeleton } from "@/components/ui/skeletons"
 import { db } from "@/lib/db"
 import {
+  getCashFlowSeries,
   getCategoryAnalytics,
   resolveAnalyticsDateRange,
 } from "@/lib/services/analytics.service"
@@ -33,13 +34,22 @@ async function AnalyticsContent({
     }),
   ])
 
-  const analytics = await getCategoryAnalytics({
-    userId,
-    timezone,
-    startDateStr: resolved.startDateStr,
-    endDateStr: resolved.endDateStr,
-    accountId: query.account || undefined,
-  })
+  const [analytics, cashFlow] = await Promise.all([
+    getCategoryAnalytics({
+      userId,
+      timezone,
+      startDateStr: resolved.startDateStr,
+      endDateStr: resolved.endDateStr,
+      accountId: query.account || undefined,
+    }),
+    getCashFlowSeries({
+      userId,
+      timezone,
+      startDateStr: resolved.startDateStr,
+      endDateStr: resolved.endDateStr,
+      accountId: query.account || undefined,
+    }),
+  ])
 
   return (
     <AnalyticsPageClient
@@ -50,6 +60,11 @@ async function AnalyticsContent({
         endDateStr: resolved.endDateStr,
       }}
       initialAnalytics={analytics}
+      initialCashFlow={{
+        series: cashFlow.series,
+        averageMonthlyDeltaNumber: cashFlow.averageMonthlyDeltaNumber,
+        averageMonthlyDelta: cashFlow.averageMonthlyDelta,
+      }}
       initialAccountId={query.account ?? ""}
     />
   )

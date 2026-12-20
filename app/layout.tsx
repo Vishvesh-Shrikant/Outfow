@@ -1,12 +1,12 @@
 import type { Metadata, Viewport } from "next"
-import { Manrope } from "next/font/google"
+import { Inter } from "next/font/google"
 import { Pwa } from "./pwa"
 import "./globals.css"
 
-const manrope = Manrope({
+const inter = Inter({
   subsets: ["latin"],
   weight: ["400", "500", "600", "700"],
-  variable: "--font-manrope",
+  variable: "--font-inter",
   display: "swap",
 })
 
@@ -20,23 +20,24 @@ export const metadata: Metadata = {
   },
   appleWebApp: {
     capable: true,
-    statusBarStyle: "black-translucent",
+    statusBarStyle: "black",
     title: "outflow",
   },
 }
 
 export const viewport: Viewport = {
-  themeColor: "#F8FAFC",
+  themeColor: "#0B0D10",
   width: "device-width",
   initialScale: 1,
+  viewportFit: "cover",
 }
 
 export default function RootLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="en" data-theme="light" data-scroll-behavior="smooth" className={manrope.variable} suppressHydrationWarning>
-      <body className={manrope.className}>
+    <html lang="en" data-theme="dark" data-scroll-behavior="smooth" className={inter.variable} suppressHydrationWarning>
+      <body className={inter.className}>
         {children}
         <Pwa />
       </body>
