@@ -164,11 +164,10 @@ export function MonthlyValuationModal({
           <DialogHeader>
             <div className="flex items-center gap-2 flex-wrap">
               <TrendingUp className="h-5 w-5 text-[var(--primary)]" />
-              <DialogTitle>Monthly Portfolio &amp; Liability Valuation ({data.reportingMonthKey})</DialogTitle>
-              <Badge tone="delta">Target: {data.targetDateStr}</Badge>
+              <DialogTitle>Monthly valuations ({data.reportingMonthKey})</DialogTitle>
             </div>
             <DialogDescription>
-              Update your market values and outstanding liabilities to keep your net worth history accurate. Blank entries remain pending; partial updates are saved.
+              Target date: {data.targetDateStr}. Update current values below.
             </DialogDescription>
           </DialogHeader>
 
@@ -212,9 +211,6 @@ export function MonthlyValuationModal({
                             {inv.reminderReasons.includes("INVESTMENT_CONTRIBUTION") && (
                               <Badge tone="delta">Contribution Due</Badge>
                             )}
-                            {inv.reminderReasons.includes("MONTHLY_VALUATION") && (
-                              <Badge tone="neutral">Monthly</Badge>
-                            )}
                             {inv.contributionReminderStatus === "ALLOTMENT_PENDING" && (
                               <Badge tone="neutral">Allotment Pending</Badge>
                             )}
@@ -241,7 +237,9 @@ export function MonthlyValuationModal({
                             </span>
                           )}
                         </div>
-                        {inv.updatedForPeriod && <Badge tone="credit">Updated</Badge>}
+                        {inv.updatedForPeriod && (
+                          <span className="text-[var(--credit)] font-medium">Updated</span>
+                        )}
                       </div>
 
                       {inv.contributionReminderId && (
@@ -363,7 +361,9 @@ export function MonthlyValuationModal({
                             {l.previousValuationDateStr ? ` (${l.previousValuationDateStr})` : ""}
                           </span>
                         </div>
-                        {l.updatedForPeriod && <Badge tone="credit">Updated</Badge>}
+                        {l.updatedForPeriod && (
+                          <span className="text-[var(--credit)] font-medium">Updated</span>
+                        )}
                       </div>
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 items-center">
                         <input

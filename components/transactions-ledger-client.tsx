@@ -1,13 +1,15 @@
 "use client"
 
 import Link from "next/link"
-import { useCallback, useEffect, useState } from "react"
-import { ArrowDownLeft, ArrowLeftRight, ArrowUpRight, Ban, Edit3, Eye, Filter } from "lucide-react"
+import { useCallback, useEffect, useRef, useState } from "react"
+import { ArrowLeftRight, Filter, MoreHorizontal, Search } from "lucide-react"
 import { voidTransaction, voidTransferAction } from "@/app/actions"
 import { IdempotencyInput } from "@/components/idempotency-input"
-import { OutflowLoader } from "@/components/outflow-loader"
-import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/primitives"
-import { formatINR } from "@/lib/utils"
+import { CustomSelect } from "@/components/ui/custom-select"
+import { Money } from "@/components/ui/money"
+import { Badge, Button, EmptyState, Toggle } from "@/components/ui/primitives"
+import { LedgerTableSkeleton } from "@/components/ui/skeletons"
+import { formatShortDueDate } from "@/lib/utils"
 
 export interface LedgerFilterState {
   q: string
@@ -57,6 +59,8 @@ const EMPTY_FILTERS: LedgerFilterState = {
   includeVoided: false,
 }
 
+const ledgerCache = new Map<string, { items: LedgerRowDto[]; nextCursor: string | null }>()
+
 function buildSearchParams(filters: LedgerFilterState, cursor?: string | null): URLSearchParams {
   const sp = new URLSearchParams()
   if (filters.q.trim()) sp.set("q", filters.q.trim())
@@ -75,10 +79,169 @@ function buildSearchParams(filters: LedgerFilterState, cursor?: string | null): 
   return sp
 }
 
+function formatDateGroupHeader(isoDate: string, todayStr: string, yesterdayStr: string): string {
+  if (isoDate === todayStr) return "Today"
+  if (isoDate === yesterdayStr) return "Yesterday"
+  return formatShortDueDate(isoDate)
+}
+
+function RowActionsMenu({
+  row,
+  preservedFilterQuery,
+}: {
+  row: LedgerRowDto
+  preservedFilterQuery: Record<string, string>
+}) {
+  const [open, setOpen] = useState(false)
+  const [voiding, setVoiding] = useState(false)
+  const menuRef = useRef<HTMLDivElement | null>(null)
+  const isVoided = Boolean(row.voidedAt)
+  const isTransfer = row.source === "TRANSFER" && Boolean(row.transferId)
+
+  useEffect(() => {
+    if (!open) return
+    function onPointerDown(e: PointerEvent) {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setOpen(false)
+        setVoiding(false)
+      }
+    }
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        setOpen(false)
+        setVoiding(false)
+      }
+    }
+    document.addEventListener("pointerdown", onPointerDown)
+    document.addEventListener("keydown", onKeyDown)
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown)
+      document.removeEventListener("keydown", onKeyDown)
+    }
+  }, [open])
+
+  return (
+    <div ref={menuRef} className="relative shrink-0">
+      <button
+        type="button"
+        aria-label="Row actions"
+        aria-expanded={open}
+        onClick={() => setOpen(o => !o)}
+        className="inline-flex h-9 w-9 sm:h-8 sm:w-8 items-center justify-center rounded-[8px] text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--hover-bg)] opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 transition-opacity"
+      >
+        <MoreHorizontal className="h-4 w-4" />
+      </button>
+
+      {open && (
+        <div className="absolute right-0 top-[calc(100%+4px)] z-40 w-60 max-w-[calc(100vw-2rem)] rounded-[12px] border border-[var(--border)] bg-[var(--surface-elevated)] p-1.5 text-xs">
+          {!voiding ? (
+            <div className="space-y-0.5">
+              <Link
+                href={{
+                  pathname: "/transactions",
+                  query: { ...preservedFilterQuery, inspect: row.id },
+                }}
+                onClick={() => setOpen(false)}
+                className="block rounded-[8px] px-2.5 py-2 text-[var(--text-secondary)] hover:text-[var(--text)] hover:bg-[var(--hover-bg)] no-underline"
+              >
+                Inspect history
+              </Link>
+
+              {!isVoided && isTransfer && row.transferId && (
+                <>
+                  <Link
+                    href={`/transactions?editTransfer=${row.transferId}`}
+                    onClick={() => setOpen(false)}
+                    className="block rounded-[8px] px-2.5 py-2 text-[var(--text-secondary)] hover:text-[var(--text)] hover:bg-[var(--hover-bg)] no-underline"
+                  >
+                    Edit transfer
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={() => setVoiding(true)}
+                    className="block w-full text-left rounded-[8px] px-2.5 py-2 text-[var(--debit)] hover:bg-[var(--hover-bg)]"
+                  >
+                    Void transfer
+                  </button>
+                </>
+              )}
+
+              {!isVoided && !isTransfer && row.source !== "RECONCILIATION_ADJUSTMENT" && (
+                <>
+                  <Link
+                    href={`/transactions?edit=${row.id}`}
+                    onClick={() => setOpen(false)}
+                    className="block rounded-[8px] px-2.5 py-2 text-[var(--text-secondary)] hover:text-[var(--text)] hover:bg-[var(--hover-bg)] no-underline"
+                  >
+                    Edit
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={() => setVoiding(true)}
+                    className="block w-full text-left rounded-[8px] px-2.5 py-2 text-[var(--debit)] hover:bg-[var(--hover-bg)]"
+                  >
+                    Void
+                  </button>
+                </>
+              )}
+            </div>
+          ) : (
+            <form
+              action={isTransfer ? voidTransferAction : voidTransaction}
+              className="p-2 space-y-2.5"
+            >
+              <IdempotencyInput />
+              <input type="hidden" name="id" value={isTransfer ? row.transferId! : row.id} />
+              {!isTransfer && <input type="hidden" name="version" value={row.version} />}
+              <label className="field">
+                Void reason
+                <input
+                  name="reason"
+                  required
+                  maxLength={300}
+                  placeholder="Duplicate or wrong entry"
+                  className="!h-9 text-xs"
+                />
+              </label>
+              {!isTransfer && row.source === "RECURRING_PAYMENT" && (
+                <label className="flex items-center gap-2 text-[11px] text-[var(--text-secondary)] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    name="reopenOccurrence"
+                    value="1"
+                    defaultChecked
+                  />
+                  Reopen recurring bill
+                </label>
+              )}
+              <div className="flex items-center gap-1.5">
+                <Button type="submit" variant="destructive" size="sm" className="flex-1">
+                  Confirm void
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setVoiding(false)}
+                >
+                  Back
+                </Button>
+              </div>
+            </form>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
 export function TransactionsLedgerClient({
   accounts,
   categories,
   initialFilters,
+  todayStr,
+  yesterdayStr,
+  addTrigger,
 }: {
   accounts: Array<{ id: string; name: string }>
   categories: Array<{
@@ -87,34 +250,67 @@ export function TransactionsLedgerClient({
     subcategories: Array<{ id: string; name: string }>
   }>
   initialFilters: LedgerFilterState
+  todayStr: string
+  yesterdayStr: string
+  addTrigger?: React.ReactNode
 }) {
+  const initialCacheKey = buildSearchParams(initialFilters).toString()
+  const cachedInitial = ledgerCache.get(initialCacheKey)
+
+  const countActiveFilters = (f: LedgerFilterState) =>
+    [
+      f.type,
+      f.account,
+      f.category,
+      f.subcategory,
+      f.startDate,
+      f.endDate,
+      f.minAmount.trim(),
+      f.maxAmount.trim(),
+      f.source,
+      f.sort !== "newest" ? f.sort : "",
+      f.includeVoided ? "1" : "",
+    ].filter(Boolean).length
+
   const [filters, setFilters] = useState<LedgerFilterState>(initialFilters)
   const [activeFilters, setActiveFilters] = useState<LedgerFilterState>(initialFilters)
-  const [items, setItems] = useState<LedgerRowDto[]>([])
-  const [nextCursor, setNextCursor] = useState<string | null>(null)
-  const [loading, setLoading] = useState(true)
+  const [filtersOpen, setFiltersOpen] = useState(() => countActiveFilters(initialFilters) > 0)
+  const [items, setItems] = useState<LedgerRowDto[]>(cachedInitial?.items ?? [])
+  const [nextCursor, setNextCursor] = useState<string | null>(cachedInitial?.nextCursor ?? null)
+  const [loading, setLoading] = useState(!cachedInitial)
   const [loadingMore, setLoadingMore] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
+  const activeFilterCount = countActiveFilters(activeFilters)
+
   const fetchLedger = useCallback(
     async (targetFilters: LedgerFilterState, cursor?: string | null, append = false) => {
+      const sp = buildSearchParams(targetFilters, cursor)
+      const cacheKey = sp.toString()
+      const hasCached = !append && !cursor && ledgerCache.has(cacheKey)
+
       if (append) {
         setLoadingMore(true)
-      } else {
+      } else if (!hasCached) {
         setLoading(true)
       }
       setError(null)
       try {
-        const sp = buildSearchParams(targetFilters, cursor)
-        const res = await fetch(`/api/transactions?${sp.toString()}`, { cache: "no-store" })
-        if (!res.ok) {
-          throw new Error("Could not load ledger entries.")
-        }
+        const res = await fetch(`/api/transactions?${cacheKey}`, { cache: "no-store" })
+        if (!res.ok) throw new Error("Could not load transactions.")
         const json = (await res.json()) as { items: LedgerRowDto[]; nextCursor: string | null }
-        setItems(prev => (append ? [...prev, ...json.items] : json.items))
+        setItems(prev => {
+          const next = append ? [...prev, ...json.items] : json.items
+          if (!append && !cursor) {
+            ledgerCache.set(cacheKey, { items: next, nextCursor: json.nextCursor })
+          }
+          return next
+        })
         setNextCursor(json.nextCursor)
       } catch (err) {
-        setError(err instanceof Error ? err.message : "Failed to load transactions.")
+        if (!hasCached) {
+          setError(err instanceof Error ? err.message : "Failed to load transactions.")
+        }
       } finally {
         setLoading(false)
         setLoadingMore(false)
@@ -123,7 +319,6 @@ export function TransactionsLedgerClient({
     []
   )
 
-  // Lazy load initial ledger entries after page shell renders
   useEffect(() => {
     fetchLedger(initialFilters, null, false)
   }, [fetchLedger, initialFilters])
@@ -145,414 +340,280 @@ export function TransactionsLedgerClient({
   }
 
   const preservedFilterQuery = Object.fromEntries(buildSearchParams(activeFilters).entries())
+  const hideAccountName = Boolean(activeFilters.account)
+
+  // Group rows under date headers (preserving order)
+  const grouped: Array<{ date: string; rows: LedgerRowDto[] }> = []
+  for (const row of items) {
+    const last = grouped[grouped.length - 1]
+    if (last && last.date === row.formattedDate) {
+      last.rows.push(row)
+    } else {
+      grouped.push({ date: row.formattedDate, rows: [row] })
+    }
+  }
 
   return (
-    <>
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <Filter className="h-4 w-4 text-[var(--primary)]" />
-            Filter &amp; Sort Ledger
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          <form onSubmit={applyFilters} className="space-y-3">
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-              <label className="field">
-                Search Description / Fund
-                <input
-                  name="q"
-                  type="search"
-                  value={filters.q}
-                  onChange={e => setFilters(prev => ({ ...prev, q: e.target.value }))}
-                  placeholder="Keywords..."
-                />
-              </label>
+    <div className="space-y-6">
+      {/* Top Row: Search + Filter button + Primary Add button */}
+      <form
+        onSubmit={applyFilters}
+        className="flex flex-col sm:flex-row sm:items-center gap-2"
+      >
+        <div className="relative w-full sm:flex-1">
+          <Search
+            aria-hidden="true"
+            className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-[var(--muted)]"
+          />
+          <input
+            name="q"
+            type="search"
+            value={filters.q}
+            onChange={e => setFilters(prev => ({ ...prev, q: e.target.value }))}
+            placeholder="Search merchants, notes, or funds…"
+            className="!pl-9"
+          />
+        </div>
 
-              <label className="field">
-                Direction
-                <select
-                  name="type"
-                  value={filters.type}
-                  onChange={e => setFilters(prev => ({ ...prev, type: e.target.value }))}
-                >
-                  <option value="">All directions</option>
-                  <option value="DEBIT">Debit (−)</option>
-                  <option value="CREDIT">Credit (+)</option>
-                </select>
-              </label>
+        <div className="flex items-center gap-2 w-full sm:w-auto">
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            onClick={() => setFiltersOpen(o => !o)}
+            aria-expanded={filtersOpen}
+            className={activeFilterCount > 0 ? "border-[var(--primary)] text-[var(--text)]" : ""}
+          >
+            <Filter className="h-3.5 w-3.5" />
+            Filters{activeFilterCount > 0 ? ` (${activeFilterCount})` : ""}
+          </Button>
 
-              <label className="field">
-                Account
-                <select
-                  name="account"
-                  value={filters.account}
-                  onChange={e => setFilters(prev => ({ ...prev, account: e.target.value }))}
-                >
-                  <option value="">All accounts</option>
-                  {accounts.map(a => (
-                    <option key={a.id} value={a.id}>
-                      {a.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              <label className="field">
-                Category
-                <select
-                  name="category"
-                  value={filters.category}
-                  onChange={e => setFilters(prev => ({ ...prev, category: e.target.value }))}
-                >
-                  <option value="">All categories</option>
-                  {categories.map(c => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              <label className="field">
-                Subcategory
-                <select
-                  name="subcategory"
-                  value={filters.subcategory}
-                  onChange={e => setFilters(prev => ({ ...prev, subcategory: e.target.value }))}
-                >
-                  <option value="">All subcategories</option>
-                  {categories.map(c => (
-                    <optgroup key={c.id} label={c.name}>
-                      {c.subcategories.map(s => (
-                        <option key={s.id} value={s.id}>
-                          {s.name}
-                        </option>
-                      ))}
-                    </optgroup>
-                  ))}
-                </select>
-              </label>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end">
-              <label className="field">
-                From Date
-                <input
-                  name="startDate"
-                  type="date"
-                  value={filters.startDate}
-                  onChange={e => setFilters(prev => ({ ...prev, startDate: e.target.value }))}
-                />
-              </label>
-              <label className="field">
-                To Date
-                <input
-                  name="endDate"
-                  type="date"
-                  value={filters.endDate}
-                  onChange={e => setFilters(prev => ({ ...prev, endDate: e.target.value }))}
-                />
-              </label>
-              <label className="field">
-                Min Amount (₹)
-                <input
-                  name="minAmount"
-                  inputMode="decimal"
-                  value={filters.minAmount}
-                  onChange={e => setFilters(prev => ({ ...prev, minAmount: e.target.value }))}
-                  placeholder="0"
-                />
-              </label>
-              <label className="field">
-                Max Amount (₹)
-                <input
-                  name="maxAmount"
-                  inputMode="decimal"
-                  value={filters.maxAmount}
-                  onChange={e => setFilters(prev => ({ ...prev, maxAmount: e.target.value }))}
-                  placeholder="Any"
-                />
-              </label>
-              <label className="field">
-                Source
-                <select
-                  name="source"
-                  value={filters.source}
-                  onChange={e => setFilters(prev => ({ ...prev, source: e.target.value }))}
-                >
-                  <option value="">All sources</option>
-                  <option value="MANUAL">Manual entry</option>
-                  <option value="RECURRING_PAYMENT">Recurring confirmation</option>
-                  <option value="TRANSFER">Internal transfer / repayment</option>
-                  <option value="RECONCILIATION_ADJUSTMENT">Balance adjustment</option>
-                </select>
-              </label>
-              <label className="field">
-                Sort Order
-                <select
-                  name="sort"
-                  value={filters.sort}
-                  onChange={e => setFilters(prev => ({ ...prev, sort: e.target.value }))}
-                >
-                  <option value="newest">Newest first</option>
-                  <option value="oldest">Oldest first</option>
-                  <option value="highest">Highest amount</option>
-                  <option value="lowest">Lowest amount</option>
-                </select>
-              </label>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-              <label className="inline-flex items-center gap-2 text-xs text-[var(--muted)] cursor-pointer">
-                <input
-                  type="checkbox"
-                  name="includeVoided"
-                  checked={filters.includeVoided}
-                  onChange={e => setFilters(prev => ({ ...prev, includeVoided: e.target.checked }))}
-                  className="min-h-0 h-4 w-4"
-                />
-                Include voided entries in ledger view
-              </label>
-
-              <div className="flex items-center gap-2">
-                <Button type="submit" size="sm" disabled={loading}>
-                  {loading ? "Loading..." : "Apply Filters"}
-                </Button>
-                <Button type="button" variant="ghost" size="sm" onClick={resetFilters} disabled={loading}>
-                  Reset
-                </Button>
-              </div>
-            </div>
-          </form>
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader className="flex flex-row items-center justify-between">
-          <div>
-            <CardTitle>Ledger Entries</CardTitle>
-            <CardDescription>
-              {loading
-                ? "Loading transactions..."
-                : `Showing ${items.length} transaction${items.length === 1 ? "" : "s"}.`}
-            </CardDescription>
-          </div>
-        </CardHeader>
-        <CardContent>
-          {loading ? (
-            <OutflowLoader compact label="Loading ledger entries..." />
-          ) : error ? (
-            <p className="py-8 text-center text-sm text-[var(--debit)]">{error}</p>
-          ) : items.length === 0 ? (
-            <p className="py-8 text-center text-sm text-[var(--muted)]">
-              No transactions match the selected filters.
-            </p>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm border-collapse">
-                <thead>
-                  <tr className="border-b border-[var(--border)] text-left text-xs text-[var(--muted)]">
-                    <th className="py-2.5 pr-3">Date</th>
-                    <th className="py-2.5 px-3">Details</th>
-                    <th className="py-2.5 px-3">Account</th>
-                    <th className="py-2.5 px-3">Category</th>
-                    <th className="py-2.5 px-3 text-right">Amount</th>
-                    <th className="py-2.5 pl-3 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[var(--border)]">
-                  {items.map(row => {
-                    const isVoided = Boolean(row.voidedAt)
-                    const isTransfer = row.source === "TRANSFER" && Boolean(row.transferId)
-                    return (
-                      <tr key={row.id} className={isVoided ? "opacity-55" : ""}>
-                        <td className="py-3 pr-3 whitespace-nowrap tabular-nums text-xs">
-                          {row.formattedDate}
-                        </td>
-                        <td className="py-3 px-3">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            {isTransfer && (
-                              <ArrowLeftRight className="h-3.5 w-3.5 text-[var(--primary)] shrink-0" aria-hidden="true" />
-                            )}
-                            <span className={isVoided ? "line-through font-medium" : "font-medium"}>
-                              {row.description || row.fundName || row.subcategory.name}
-                            </span>
-                            {row.source === "RECURRING_PAYMENT" && (
-                              <Badge tone="primary">Recurring</Badge>
-                            )}
-                            {row.classification === "CREDIT_CARD_REPAYMENT" && (
-                              <Badge tone="delta">Card Repayment</Badge>
-                            )}
-                            {row.classification === "INTERNAL_TRANSFER" && (
-                              <Badge tone="delta">Transfer</Badge>
-                            )}
-                            {row.classification === "BALANCE_ADJUSTMENT" && (
-                              <Badge tone="neutral">Adjustment</Badge>
-                            )}
-                            {row.classification === "EXPENSE_REFUND" && (
-                              <Badge tone="credit">Refund</Badge>
-                            )}
-                            {isVoided && <Badge tone="neutral">Voided</Badge>}
-                          </div>
-                          {row.transferPeerAccountName && (
-                            <span className="text-xs text-[var(--muted)] block">
-                              {row.type === "DEBIT" ? `To: ${row.transferPeerAccountName}` : `From: ${row.transferPeerAccountName}`}
-                            </span>
-                          )}
-                          {row.fundName && row.description && (
-                            <span className="text-xs text-[var(--muted)] block">
-                              Fund: {row.fundName}
-                            </span>
-                          )}
-                        </td>
-                        <td className="py-3 px-3 text-xs text-[var(--muted)] whitespace-nowrap">
-                          {row.account.name}
-                        </td>
-                        <td className="py-3 px-3 text-xs whitespace-nowrap">
-                          <span className="inline-flex items-center gap-1.5">
-                            <span
-                              aria-hidden="true"
-                              className="inline-block h-2 w-2 rounded-full"
-                              style={{ backgroundColor: row.category.color || "#6366F1" }}
-                            />
-                            {row.category.name} / {row.subcategory.name}
-                          </span>
-                        </td>
-                        <td className="py-3 px-3 text-right whitespace-nowrap tabular-nums font-semibold">
-                          <span
-                            className={
-                              isVoided
-                                ? "line-through text-[var(--muted)]"
-                                : row.type === "CREDIT"
-                                  ? "text-[var(--credit)] inline-flex items-center gap-1"
-                                  : "text-[var(--debit)] inline-flex items-center gap-1"
-                            }
-                          >
-                            {row.type === "CREDIT" ? (
-                              <ArrowDownLeft className="h-3.5 w-3.5" aria-hidden="true" />
-                            ) : (
-                              <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
-                            )}
-                            {row.type === "CREDIT" ? "+" : "−"}
-                            {formatINR(row.amount)}
-                          </span>
-                        </td>
-                        <td className="py-3 pl-3 text-right whitespace-nowrap">
-                          <div className="inline-flex items-center gap-2">
-                            <Link
-                              href={{
-                                pathname: "/transactions",
-                                query: { ...preservedFilterQuery, inspect: row.id },
-                              }}
-                              className="text-xs text-[var(--muted)] hover:text-[var(--text)] inline-flex items-center gap-1 no-underline"
-                              title="View audit trail"
-                            >
-                              <Eye className="h-3.5 w-3.5" />
-                              Audit
-                            </Link>
-
-                            {!isVoided && isTransfer && row.transferId && (
-                              <>
-                                <Link
-                                  href={`/transactions?editTransfer=${row.transferId}`}
-                                  className="text-xs text-[var(--primary)] hover:underline inline-flex items-center gap-1"
-                                >
-                                  <Edit3 className="h-3.5 w-3.5" />
-                                  Edit Transfer
-                                </Link>
-                                <details className="relative inline-block text-left">
-                                  <summary className="text-xs text-[var(--debit)] cursor-pointer inline-flex items-center gap-1 list-none">
-                                    <Ban className="h-3.5 w-3.5" />
-                                    Void Transfer
-                                  </summary>
-                                  <form
-                                    action={voidTransferAction}
-                                    className="mt-2 rounded-lg border border-[var(--border)] bg-[var(--surface-elevated)] p-3 space-y-2 w-64 shadow-lg"
-                                  >
-                                    <IdempotencyInput />
-                                    <input type="hidden" name="id" value={row.transferId} />
-                                    <label className="field text-left">
-                                      Void reason (voids both legs)
-                                      <input
-                                        name="reason"
-                                        required
-                                        maxLength={300}
-                                        placeholder="Duplicate or wrong transfer"
-                                        className="h-8 text-xs"
-                                      />
-                                    </label>
-                                    <Button type="submit" variant="destructive" size="sm" className="w-full">
-                                      Confirm Void Transfer
-                                    </Button>
-                                  </form>
-                                </details>
-                              </>
-                            )}
-
-                            {!isVoided && !isTransfer && row.source !== "RECONCILIATION_ADJUSTMENT" && (
-                              <>
-                                <Link
-                                  href={`/transactions?edit=${row.id}`}
-                                  className="text-xs text-[var(--primary)] hover:underline inline-flex items-center gap-1"
-                                >
-                                  <Edit3 className="h-3.5 w-3.5" />
-                                  Edit
-                                </Link>
-
-                                <details className="relative inline-block text-left">
-                                  <summary className="text-xs text-[var(--debit)] cursor-pointer inline-flex items-center gap-1 list-none">
-                                    <Ban className="h-3.5 w-3.5" />
-                                    Void
-                                  </summary>
-                                  <form
-                                    action={voidTransaction}
-                                    className="mt-2 rounded-lg border border-[var(--border)] bg-[var(--surface-elevated)] p-3 space-y-2 w-64 shadow-lg"
-                                  >
-                                    <IdempotencyInput />
-                                    <input type="hidden" name="id" value={row.id} />
-                                    <input type="hidden" name="version" value={row.version} />
-                                    <label className="field text-left">
-                                      Void reason
-                                      <input
-                                        name="reason"
-                                        required
-                                        maxLength={300}
-                                        placeholder="Duplicate or wrong entry"
-                                        className="h-8 text-xs"
-                                      />
-                                    </label>
-                                    {row.source === "RECURRING_PAYMENT" && (
-                                      <label className="flex items-center gap-1.5 text-[11px] text-[var(--muted)] cursor-pointer text-left">
-                                        <input
-                                          type="checkbox"
-                                          name="reopenOccurrence"
-                                          value="1"
-                                          defaultChecked
-                                          className="min-h-0 h-3.5 w-3.5"
-                                        />
-                                        Reopen linked payment occurrence
-                                      </label>
-                                    )}
-                                    <Button type="submit" variant="destructive" size="sm" className="w-full">
-                                      Confirm Void
-                                    </Button>
-                                  </form>
-                                </details>
-                              </>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    )
-                  })}
-                </tbody>
-              </table>
-            </div>
+          {(activeFilterCount > 0 || activeFilters.q.trim()) && (
+            <Button type="button" variant="ghost" size="sm" onClick={resetFilters}>
+              Reset
+            </Button>
           )}
 
-          {!loading && nextCursor && (
-            <div className="mt-4 flex justify-end">
+          <div className="ml-auto sm:ml-0">{addTrigger}</div>
+        </div>
+      </form>
+
+      {/* Expandable Filter Panel (merged cleanly above the ledger list) */}
+      {filtersOpen && (
+        <form
+          onSubmit={applyFilters}
+          className="rounded-[12px] bg-[var(--surface)] p-5 space-y-4"
+        >
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="field">
+              <span className="text-[13px] font-medium text-[var(--text-secondary)]">Type</span>
+              <CustomSelect
+                value={filters.type}
+                onValueChange={v => setFilters(prev => ({ ...prev, type: v }))}
+                options={[
+                  { value: "", label: "All types" },
+                  { value: "DEBIT", label: "Expense / Investment" },
+                  { value: "CREDIT", label: "Income" },
+                ]}
+              />
+            </div>
+
+            <div className="field">
+              <span className="text-[13px] font-medium text-[var(--text-secondary)]">Account</span>
+              <CustomSelect
+                value={filters.account}
+                onValueChange={v => setFilters(prev => ({ ...prev, account: v }))}
+                options={[
+                  { value: "", label: "All accounts" },
+                  ...accounts.map(a => ({ value: a.id, label: a.name })),
+                ]}
+              />
+            </div>
+
+            <div className="field">
+              <span className="text-[13px] font-medium text-[var(--text-secondary)]">Category</span>
+              <CustomSelect
+                value={filters.category}
+                onValueChange={v => setFilters(prev => ({ ...prev, category: v }))}
+                options={[
+                  { value: "", label: "All categories" },
+                  ...categories.map(c => ({ value: c.id, label: c.name })),
+                ]}
+              />
+            </div>
+
+            <div className="field">
+              <span className="text-[13px] font-medium text-[var(--text-secondary)]">Sort</span>
+              <CustomSelect
+                value={filters.sort}
+                onValueChange={v => setFilters(prev => ({ ...prev, sort: v }))}
+                options={[
+                  { value: "newest", label: "Newest first" },
+                  { value: "oldest", label: "Oldest first" },
+                  { value: "highest", label: "Highest amount" },
+                  { value: "lowest", label: "Lowest amount" },
+                ]}
+              />
+            </div>
+
+            <label className="field">
+              From date
+              <input
+                name="startDate"
+                type="date"
+                value={filters.startDate}
+                onChange={e => setFilters(prev => ({ ...prev, startDate: e.target.value }))}
+              />
+            </label>
+
+            <label className="field">
+              To date
+              <input
+                name="endDate"
+                type="date"
+                value={filters.endDate}
+                onChange={e => setFilters(prev => ({ ...prev, endDate: e.target.value }))}
+              />
+            </label>
+
+            <label className="field">
+              Min amount (₹)
+              <input
+                name="minAmount"
+                inputMode="decimal"
+                value={filters.minAmount}
+                onChange={e => setFilters(prev => ({ ...prev, minAmount: e.target.value }))}
+                placeholder="0"
+              />
+            </label>
+
+            <label className="field">
+              Max amount (₹)
+              <input
+                name="maxAmount"
+                inputMode="decimal"
+                value={filters.maxAmount}
+                onChange={e => setFilters(prev => ({ ...prev, maxAmount: e.target.value }))}
+                placeholder="Any"
+              />
+            </label>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[var(--border)]">
+            <Toggle
+              checked={filters.includeVoided}
+              onCheckedChange={checked =>
+                setFilters(prev => ({ ...prev, includeVoided: checked }))
+              }
+              label="Include voided entries"
+            />
+
+            <div className="flex items-center gap-2">
+              <Button type="button" variant="ghost" size="sm" onClick={resetFilters}>
+                Reset
+              </Button>
+              <Button type="submit" size="sm" disabled={loading}>
+                Apply filters
+              </Button>
+            </div>
+          </div>
+        </form>
+      )}
+
+      {/* Date-grouped Transaction List */}
+      {loading ? (
+        <LedgerTableSkeleton rows={8} />
+      ) : error ? (
+        <p className="py-8 text-center text-sm text-[var(--debit)]">{error}</p>
+      ) : items.length === 0 ? (
+        <EmptyState
+          message="No transactions match your filters."
+          action={
+            activeFilterCount > 0 || activeFilters.q.trim() ? (
+              <Button type="button" variant="secondary" size="sm" onClick={resetFilters}>
+                Reset filters
+              </Button>
+            ) : undefined
+          }
+        />
+      ) : (
+        <div className="space-y-6">
+          {grouped.map(group => (
+            <div key={group.date}>
+              <div className="sticky top-14 z-10 bg-[var(--bg)]/95 backdrop-blur-xs py-2 border-b border-[var(--border)]">
+                <h3 className="text-xs font-medium uppercase tracking-wide text-[var(--muted)] m-0">
+                  {formatDateGroupHeader(group.date, todayStr, yesterdayStr)}
+                </h3>
+              </div>
+
+              <ul className="divide-y divide-[var(--border)]">
+                {group.rows.map(row => {
+                  const isVoided = Boolean(row.voidedAt)
+                  const isTransfer = row.source === "TRANSFER" && Boolean(row.transferId)
+                  const title = row.description || row.fundName || row.subcategory.name
+                  const metaParts = [
+                    `${row.category.name} · ${row.subcategory.name}`,
+                    !hideAccountName ? row.account.name : null,
+                    row.transferPeerAccountName
+                      ? row.type === "DEBIT"
+                        ? `To ${row.transferPeerAccountName}`
+                        : `From ${row.transferPeerAccountName}`
+                      : null,
+                  ].filter(Boolean)
+
+                  return (
+                    <li
+                      key={row.id}
+                      className={`group min-h-[48px] py-2.5 px-2 -mx-2 rounded-[8px] flex items-center justify-between gap-3 hover:bg-[var(--hover-bg)] ${
+                        isVoided ? "opacity-50" : ""
+                      }`}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2 min-w-0">
+                          {isTransfer && (
+                            <ArrowLeftRight
+                              className="h-3.5 w-3.5 text-[var(--muted)] shrink-0"
+                              aria-hidden="true"
+                            />
+                          )}
+                          <span
+                            className={`text-sm font-medium text-[var(--text)] truncate ${
+                              isVoided ? "line-through" : ""
+                            }`}
+                          >
+                            {title}
+                          </span>
+                          {isVoided && <Badge tone="neutral">Voided</Badge>}
+                        </div>
+                        <span className="text-xs text-[var(--muted)] block mt-0.5 truncate">
+                          {metaParts.join(" · ")}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        <Money
+                          value={row.type === "CREDIT" ? row.amount : `-${row.amount}`}
+                          signed={!isTransfer}
+                          tone={
+                            isVoided || isTransfer
+                              ? "neutral"
+                              : row.type === "CREDIT"
+                                ? "credit"
+                                : "debit"
+                          }
+                          className={`text-sm font-medium ${isVoided ? "line-through" : ""}`}
+                        />
+                        <RowActionsMenu row={row} preservedFilterQuery={preservedFilterQuery} />
+                      </div>
+                    </li>
+                  )
+                })}
+              </ul>
+            </div>
+          ))}
+
+          {nextCursor && (
+            <div className="flex justify-center pt-2">
               <Button
                 type="button"
                 variant="secondary"
@@ -560,12 +621,12 @@ export function TransactionsLedgerClient({
                 disabled={loadingMore}
                 onClick={() => fetchLedger(activeFilters, nextCursor, true)}
               >
-                {loadingMore ? "Loading more..." : "Load More →"}
+                {loadingMore ? "Loading…" : "Load more"}
               </Button>
             </div>
           )}
-        </CardContent>
-      </Card>
-    </>
+        </div>
+      )}
+    </div>
   )
 }

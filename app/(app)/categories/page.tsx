@@ -1,9 +1,11 @@
+import { Suspense } from "react"
 import Link from "next/link"
 import { CategoryDirection } from "@prisma/client"
 import { Archive, ArchiveRestore, Edit3, FolderKanban, Plus } from "lucide-react"
 import { archiveCategory, saveCategory } from "@/app/actions"
 import { StatusBanner } from "@/components/status-banner"
-import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/primitives"
+import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, PageHeader } from "@/components/ui/primitives"
+import { FormCardSkeleton, ListCardSkeleton } from "@/components/ui/skeletons"
 import { requireAuthenticatedContext } from "@/lib/services/auth.service"
 import { listCategories } from "@/lib/services/categories.service"
 
@@ -13,40 +15,24 @@ const DIRECTION_LABELS: Record<CategoryDirection, string> = {
   BOTH: "Bidirectional",
 }
 
-export default async function CategoriesPage({
-  searchParams,
+async function CategoriesContent({
+  userId,
+  query,
 }: {
-  searchParams: Promise<Record<string, string | undefined>>
+  userId: string
+  query: Record<string, string | undefined>
 }) {
-  const ctx = await requireAuthenticatedContext()
-  const query = await searchParams
-  const categories = await listCategories(ctx.userId)
+  const categories = await listCategories(userId)
   const activeCategories = categories.filter(c => !c.archivedAt)
   const editingCat = query.edit ? categories.find(c => c.id === query.edit) ?? null : null
 
   return (
-      <div className="space-y-6">
-        <div className="flex flex-wrap items-end justify-between gap-4">
-          <div>
-            <h1 className="text-2xl font-bold tracking-tight">Categories &amp; Subcategories</h1>
-            <p className="text-sm text-[var(--muted)] mt-1">
-              Hierarchical classification with direction enforcement, custom colours, investment fund requirements, and transfer exclusion.
-            </p>
-          </div>
-          <Button asChild variant="secondary" size="sm">
-            <Link href="/analytics">Category Analytics →</Link>
-          </Button>
-        </div>
-
-        <StatusBanner saved={query.saved} error={query.error} />
+    <>
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           <Card>
             <CardHeader>
               <CardTitle>{editingCat ? `Edit Category: ${editingCat.name}` : "Create Category"}</CardTitle>
-              <CardDescription>
-                Category direction restricts incompatible transaction types across your ledger.
-              </CardDescription>
             </CardHeader>
             <CardContent>
               <form action={saveCategory} className="space-y-3">
@@ -138,9 +124,6 @@ export default async function CategoriesPage({
           <Card>
             <CardHeader>
               <CardTitle>Add Subcategory</CardTitle>
-              <CardDescription>
-                Every transaction and recurring payment references a specific subcategory inside its parent category.
-              </CardDescription>
             </CardHeader>
             <CardContent>
               {activeCategories.length === 0 ? (
@@ -194,23 +177,18 @@ export default async function CategoriesPage({
                           style={{ backgroundColor: cat.color || "#6366F1" }}
                         />
                         <CardTitle>{cat.name}</CardTitle>
-                        <Badge
-                          tone={
-                            cat.direction === "CREDIT"
-                              ? "credit"
-                              : cat.direction === "DEBIT"
-                                ? "debit"
-                                : "neutral"
-                          }
-                        >
-                          {DIRECTION_LABELS[cat.direction]}
-                        </Badge>
-                        {cat.requiresFundName && <Badge tone="primary">Fund Required</Badge>}
-                        {cat.excludeFromCashFlow && <Badge tone="delta">Transfer / Excluded</Badge>}
+                        {cat.excludeFromCashFlow && <Badge tone="delta">Excluded</Badge>}
                         {isArchived && <Badge tone="neutral">Archived</Badge>}
                       </div>
                       <CardDescription>
-                        {cat._count.transactions} live transactions · {cat.subcategories.length} subcategories
+                        {[
+                          DIRECTION_LABELS[cat.direction],
+                          cat.requiresFundName ? "Fund required" : null,
+                          `${cat._count.transactions} transactions`,
+                          `${cat.subcategories.length} subcategories`,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
                       </CardDescription>
                     </div>
                     <div className="flex items-center gap-1">
@@ -286,6 +264,42 @@ export default async function CategoriesPage({
             })}
           </div>
         )}
-      </div>
+    </>
+  )
+}
+
+export default async function CategoriesPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | undefined>>
+}) {
+  const ctx = await requireAuthenticatedContext()
+  const query = await searchParams
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title="Categories"
+        subtitle="Organize income and spending into categories and subcategories."
+        actions={
+          <Button asChild variant="secondary" size="sm">
+            <Link href="/analytics">Insights →</Link>
+          </Button>
+        }
+      />
+
+      <StatusBanner saved={query.saved} error={query.error} />
+
+      <Suspense
+        fallback={
+          <div className="space-y-6">
+            <FormCardSkeleton fields={4} />
+            <ListCardSkeleton rows={5} />
+          </div>
+        }
+      >
+        <CategoriesContent userId={ctx.userId} query={query} />
+      </Suspense>
+    </div>
   )
 }

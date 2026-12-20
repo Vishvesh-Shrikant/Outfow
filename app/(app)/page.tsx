@@ -1,20 +1,22 @@
+import { cache, Suspense } from "react"
+import type { DashboardPeriod } from "@prisma/client"
 import Link from "next/link"
-import {
-  AlertTriangle,
-  ArrowDownLeft,
-  ArrowUpRight,
-  CalendarClock,
-  Plus,
-  Sparkles,
-} from "lucide-react"
-import {
-  CategoryOverviewChartCard,
-  GroupedCashFlowChartCard,
-  MonthlyDeltaLineChartCard,
-} from "@/components/charts/financial-charts"
+import { Plus, Sparkles } from "lucide-react"
+import { GroupedCashFlowChartCard } from "@/components/charts/financial-charts"
 import { MonthlyValuationModal } from "@/components/monthly-valuation-modal"
 import { RecapPopupModal } from "@/components/recap-popup-modal"
-import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/primitives"
+import { Money } from "@/components/ui/money"
+import {
+  Badge,
+  Button,
+  EmptyState,
+  PageHeader,
+  Section,
+  SectionHeader,
+  Skeleton,
+} from "@/components/ui/primitives"
+import { RankedCategoryList } from "@/components/ui/ranked-category-list"
+import { ListRowsSkeleton } from "@/components/ui/skeletons"
 import { db } from "@/lib/db"
 import { getLiquidAndLiabilityTotals } from "@/lib/services/accounts.service"
 import {
@@ -28,16 +30,450 @@ import { getNetWorthWorkspace } from "@/lib/services/net-worth.service"
 import { getDashboardRecapState } from "@/lib/services/recaps.service"
 import { listDashboardCommitments } from "@/lib/services/recurring.service"
 import { formatLocalDate } from "@/lib/timezone"
-import { formatINR, type ComparisonMetric } from "@/lib/utils"
+import { formatShortDueDate } from "@/lib/utils"
 
-function formatComparisonNote(label: string, m: ComparisonMetric): string {
-  const diffFormatted = formatINR(m.absoluteDiff, { signed: true })
-  if (m.percentChange !== null) {
-    const sign = Number(m.percentChange) > 0 ? "+" : ""
-    return `${diffFormatted} (${sign}${m.percentChange}%) vs ${label}`
+const getDashboardAnalyticsCached = cache(
+  async (
+    userId: string,
+    timezone: string,
+    presetQuery: string | undefined,
+    customStart: string | undefined,
+    customEnd: string | undefined,
+    fallbackPreset: DashboardPeriod
+  ) => {
+    const resolvedRange = await resolveAnalyticsDateRange({
+      userId,
+      timezone,
+      preset: presetQuery,
+      customStart,
+      customEnd,
+      fallbackPreset,
+    })
+
+    const bundle = await getUnifiedDashboardAnalytics({
+      userId,
+      timezone,
+      startDateStr: resolvedRange.startDateStr,
+      endDateStr: resolvedRange.endDateStr,
+    })
+
+    return { resolvedRange, bundle }
   }
-  if (m.note === "zero_baseline") return `${diffFormatted} vs ${label} (₹0 baseline)`
-  return `${diffFormatted} vs ${label}`
+)
+
+async function DashboardModalsAndBanner({
+  userId,
+  timezone,
+  currency,
+  remindersEnabled,
+  forceValPopup,
+}: {
+  userId: string
+  timezone: string
+  currency: string
+  remindersEnabled: boolean
+  forceValPopup: boolean
+}) {
+  const [recapState, valPopup] = await Promise.all([
+    getDashboardRecapState(userId, timezone, currency),
+    getMonthlyValuationPopupData(userId, timezone, {
+      remindersEnabled,
+      forceLoad: forceValPopup,
+    }),
+  ])
+
+  return (
+    <>
+      {recapState.unviewedRecap && !forceValPopup && (
+        <RecapPopupModal
+          recapId={recapState.unviewedRecap.id}
+          monthKey={recapState.unviewedRecap.monthKey}
+          revision={recapState.unviewedRecap.revision}
+          snapshot={recapState.unviewedRecap.snapshot}
+        />
+      )}
+
+      {valPopup && (!recapState.unviewedRecap || forceValPopup) && (
+        <MonthlyValuationModal data={valPopup} autoOpen={true} />
+      )}
+
+      {recapState.recaps.length > 0 && !recapState.recaps[0].viewedAt && (
+        <div className="rounded-[12px] bg-[var(--surface)] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-sm">
+          <div className="flex items-center gap-2 text-[var(--text-secondary)]">
+            <Sparkles className="h-4 w-4 text-[var(--primary)] shrink-0" />
+            <span>
+              <strong className="text-[var(--text)]">{recapState.recaps[0].monthKey} recap</strong> is ready.
+            </span>
+          </div>
+          <Link
+            href="/recaps"
+            className="text-[13px] font-medium text-[var(--primary)] hover:underline no-underline"
+          >
+            View recap →
+          </Link>
+        </div>
+      )}
+    </>
+  )
+}
+
+async function HeroNetWorthSection({
+  userId,
+  timezone,
+}: {
+  userId: string
+  timezone: string
+}) {
+  const [accountTotals, ccDash, nwDash] = await Promise.all([
+    getLiquidAndLiabilityTotals(userId),
+    listCreditCardsWithMetrics(userId, timezone),
+    getNetWorthWorkspace(userId, timezone, { period: "LAST_3_MONTHS" }),
+  ])
+
+  const isEstimated = nwDash.current.completenessStatus !== "COMPLETE"
+
+  return (
+    <div className="rounded-[12px] bg-[var(--surface)] p-6 space-y-5">
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <p className="text-[13px] font-medium text-[var(--text-secondary)] m-0">Net worth</p>
+          <div className="mt-1.5 flex items-baseline gap-2">
+            <Money
+              value={nwDash.current.netWorth}
+              className="text-3xl sm:text-4xl font-semibold tracking-tight"
+            />
+            {isEstimated && (
+              <span className="text-xs text-[var(--muted)]">est.</span>
+            )}
+          </div>
+        </div>
+        <Link
+          href="/net-worth"
+          className="text-[13px] text-[var(--text-secondary)] hover:text-[var(--text)] no-underline"
+        >
+          Net worth →
+        </Link>
+      </div>
+
+      <div className="pt-4 border-t border-[var(--border)] flex flex-wrap items-center gap-x-8 gap-y-3 text-sm">
+        <div className="flex items-baseline gap-2">
+          <span className="text-[13px] text-[var(--muted)]">Cash balance</span>
+          <Money value={accountTotals.totalLiquidBalance} className="font-medium" />
+          <Link
+            href="/accounts"
+            className="text-xs text-[var(--muted)] hover:text-[var(--text)] no-underline ml-1"
+          >
+            Accounts →
+          </Link>
+        </div>
+
+        <div className="flex items-baseline gap-2">
+          <span className="text-[13px] text-[var(--muted)]">Credit cards</span>
+          <Money
+            value={ccDash.totalOutstanding}
+            tone={Number(ccDash.totalOutstanding) > 0 ? "debit" : "neutral"}
+            className="font-medium"
+          />
+          <Link
+            href="/credit-cards"
+            className="text-xs text-[var(--muted)] hover:text-[var(--text)] no-underline ml-1"
+          >
+            Cards →
+          </Link>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+async function PeriodSummaryRow({
+  userId,
+  timezone,
+  presetQuery,
+  customStart,
+  customEnd,
+  fallbackPreset,
+}: {
+  userId: string
+  timezone: string
+  presetQuery?: string
+  customStart?: string
+  customEnd?: string
+  fallbackPreset: DashboardPeriod
+}) {
+  const { resolvedRange, bundle } = await getDashboardAnalyticsCached(
+    userId,
+    timezone,
+    presetQuery,
+    customStart,
+    customEnd,
+    fallbackPreset
+  )
+
+  const { cashFlow } = bundle
+
+  return (
+    <Section>
+      <SectionHeader title={resolvedRange.label} />
+      <div className="grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-[var(--border)] border-t border-b border-[var(--border)]">
+        <div className="py-4 sm:pr-6">
+          <span className="text-[13px] text-[var(--muted)] block">Credit</span>
+          <Money
+            value={cashFlow.totalCredits}
+            tone="credit"
+            className="text-2xl font-semibold mt-1 block"
+          />
+        </div>
+        <div className="py-4 sm:px-6">
+          <span className="text-[13px] text-[var(--muted)] block">Debit</span>
+          <Money
+            value={cashFlow.totalDebits}
+            tone="debit"
+            className="text-2xl font-semibold mt-1 block"
+          />
+        </div>
+        <div className="py-4 sm:pl-6">
+          <span className="text-[13px] text-[var(--muted)] block">Net</span>
+          <Money
+            value={cashFlow.cashFlowDelta}
+            signed
+            tone="auto"
+            className="text-2xl font-semibold mt-1 block"
+          />
+        </div>
+      </div>
+    </Section>
+  )
+}
+
+async function SpendingByCategorySection({
+  userId,
+  timezone,
+  presetQuery,
+  customStart,
+  customEnd,
+  fallbackPreset,
+}: {
+  userId: string
+  timezone: string
+  presetQuery?: string
+  customStart?: string
+  customEnd?: string
+  fallbackPreset: DashboardPeriod
+}) {
+  const { bundle } = await getDashboardAnalyticsCached(
+    userId,
+    timezone,
+    presetQuery,
+    customStart,
+    customEnd,
+    fallbackPreset
+  )
+
+  const rows = bundle.categoryAnalytics.debits.items.map(item => ({
+    id: item.categoryId,
+    name: item.categoryName,
+    amount: item.amountExact,
+    percentage: item.percentage,
+    subcategories: item.subcategories.map(sub => ({
+      id: sub.subcategoryId,
+      name: sub.subcategoryName,
+      amount: sub.amountExact,
+      percentage: sub.percentageOfCategory,
+    })),
+  }))
+
+  return (
+    <Section>
+      <SectionHeader
+        title="Spending by category"
+        actions={
+          <Link
+            href="/analytics"
+            className="text-[13px] text-[var(--text-secondary)] hover:text-[var(--text)] no-underline"
+          >
+            View all →
+          </Link>
+        }
+      />
+      <RankedCategoryList
+        items={rows}
+        maxItems={5}
+        emptyMessage="No spending in this period."
+      />
+    </Section>
+  )
+}
+
+async function UpcomingBillsSection({
+  userId,
+  timezone,
+}: {
+  userId: string
+  timezone: string
+}) {
+  const commitmentsData = await listDashboardCommitments(userId, timezone)
+  const overdue = commitmentsData.items.filter(i => i.derivedState === "OVERDUE")
+  const upcoming = commitmentsData.items.filter(i => i.derivedState !== "OVERDUE").slice(0, 5)
+  const items = [...overdue, ...upcoming]
+
+  return (
+    <Section>
+      <SectionHeader
+        title="Upcoming bills"
+        actions={
+          <Link
+            href="/recurring"
+            className="text-[13px] text-[var(--text-secondary)] hover:text-[var(--text)] no-underline"
+          >
+            View all →
+          </Link>
+        }
+      />
+      {items.length === 0 ? (
+        <EmptyState
+          message="No upcoming bills."
+          action={
+            <Button asChild variant="secondary" size="sm">
+              <Link href="/recurring">Add schedule</Link>
+            </Button>
+          }
+        />
+      ) : (
+        <ul className="divide-y divide-[var(--border)]">
+          {items.map(occ => (
+            <li
+              key={occ.id}
+              className="min-h-[48px] py-2.5 px-2 -mx-2 rounded-[8px] flex items-center justify-between gap-3 hover:bg-[var(--hover-bg)]"
+            >
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="text-sm font-medium text-[var(--text)] truncate">
+                    {occ.paymentName}
+                  </span>
+                  {occ.derivedState === "OVERDUE" && (
+                    <Badge tone="debit">OVERDUE</Badge>
+                  )}
+                </div>
+                <span className="text-xs text-[var(--muted)] block mt-0.5">
+                  {formatShortDueDate(occ.dueStr)}
+                </span>
+              </div>
+              <Money value={occ.expectedAmount} className="text-sm font-medium shrink-0" />
+            </li>
+          ))}
+        </ul>
+      )}
+    </Section>
+  )
+}
+
+async function DashboardCashFlowSection({
+  userId,
+  timezone,
+  presetQuery,
+  customStart,
+  customEnd,
+  fallbackPreset,
+}: {
+  userId: string
+  timezone: string
+  presetQuery?: string
+  customStart?: string
+  customEnd?: string
+  fallbackPreset: DashboardPeriod
+}) {
+  const { bundle } = await getDashboardAnalyticsCached(
+    userId,
+    timezone,
+    presetQuery,
+    customStart,
+    customEnd,
+    fallbackPreset
+  )
+
+  return (
+    <GroupedCashFlowChartCard
+      initialSeries={bundle.cashFlow.series}
+      initialHasPartial={bundle.cashFlow.hasPartialMonths}
+    />
+  )
+}
+
+async function RecentTransactionsSection({
+  userId,
+  timezone,
+}: {
+  userId: string
+  timezone: string
+}) {
+  const recentTransactions = await db.transaction.findMany({
+    where: { userId, voidedAt: null },
+    orderBy: [{ transactionDate: "desc" }, { id: "desc" }],
+    take: 8,
+    select: {
+      id: true,
+      type: true,
+      amount: true,
+      description: true,
+      fundName: true,
+      transactionDate: true,
+      account: { select: { name: true } },
+      category: { select: { name: true } },
+      subcategory: { select: { name: true } },
+    },
+  })
+
+  return (
+    <Section>
+      <SectionHeader
+        title="Recent transactions"
+        actions={
+          <Link
+            href="/transactions"
+            className="text-[13px] text-[var(--text-secondary)] hover:text-[var(--text)] no-underline"
+          >
+            View all →
+          </Link>
+        }
+      />
+      {recentTransactions.length === 0 ? (
+        <EmptyState
+          message="No transactions yet."
+          action={
+            <Button asChild size="sm">
+              <Link href="/transactions?add=1">Add transaction</Link>
+            </Button>
+          }
+        />
+      ) : (
+        <ul className="divide-y divide-[var(--border)]">
+          {recentTransactions.map(tx => (
+            <li
+              key={tx.id}
+              className="min-h-[48px] py-2.5 px-2 -mx-2 rounded-[8px] flex items-center justify-between gap-3 hover:bg-[var(--hover-bg)]"
+            >
+              <div className="min-w-0">
+                <span className="text-sm font-medium text-[var(--text)] block truncate">
+                  {tx.description || tx.fundName || tx.subcategory.name}
+                </span>
+                <span className="text-xs text-[var(--muted)] block mt-0.5 truncate">
+                  {formatShortDueDate(formatLocalDate(tx.transactionDate, timezone))} ·{" "}
+                  {tx.category.name} · {tx.account.name}
+                </span>
+              </div>
+              <Money
+                value={tx.type === "CREDIT" ? tx.amount : `-${tx.amount}`}
+                signed
+                tone={tx.type === "CREDIT" ? "credit" : "debit"}
+                className="text-sm font-medium shrink-0"
+              />
+            </li>
+          ))}
+        </ul>
+      )}
+    </Section>
+  )
 }
 
 export default async function DashboardPage({
@@ -47,395 +483,126 @@ export default async function DashboardPage({
 }) {
   const ctx = await requireAuthenticatedContext()
   const query = await searchParams
-
-  const resolvedRange = await resolveAnalyticsDateRange({
-    userId: ctx.userId,
-    timezone: ctx.timezone,
-    preset: query.period,
-    customStart: query.startDate,
-    customEnd: query.endDate,
-    fallbackPreset: ctx.preferences.defaultDashboardPeriod,
-  })
-
-  const [bundle, commitmentsData, recapState, recentTransactions, accountTotals, ccDash, nwDash, valPopup] =
-    await Promise.all([
-      getUnifiedDashboardAnalytics({
-        userId: ctx.userId,
-        timezone: ctx.timezone,
-        startDateStr: resolvedRange.startDateStr,
-        endDateStr: resolvedRange.endDateStr,
-      }),
-      listDashboardCommitments(ctx.userId, ctx.timezone),
-      getDashboardRecapState(ctx.userId, ctx.timezone, ctx.currency),
-      db.transaction.findMany({
-        where: { userId: ctx.userId, voidedAt: null },
-        orderBy: [{ transactionDate: "desc" }, { id: "desc" }],
-        take: 8,
-        select: {
-          id: true,
-          type: true,
-          amount: true,
-          description: true,
-          fundName: true,
-          transactionDate: true,
-          account: { select: { name: true } },
-          category: { select: { name: true, color: true, excludeFromCashFlow: true } },
-          subcategory: { select: { name: true } },
-        },
-      }),
-      getLiquidAndLiabilityTotals(ctx.userId),
-      listCreditCardsWithMetrics(ctx.userId, ctx.timezone),
-      getNetWorthWorkspace(ctx.userId, ctx.timezone, { period: "LAST_3_MONTHS" }),
-      getMonthlyValuationPopupData(ctx.userId, ctx.timezone, {
-        remindersEnabled: ctx.preferences.investmentValuationReminders,
-        forceLoad: query.valPopup === "1",
-      }),
-    ])
-
-  const { cashFlow, comparisons, categoryAnalytics } = bundle
-  const commitments = commitmentsData.items.slice(0, 7)
-  const personName = ctx.name?.trim() || ctx.email?.split("@")[0] || null
-
-  const deltaIsNeg = cashFlow.cashFlowDelta.startsWith("-")
-  const avgIsNeg = cashFlow.averageMonthlyDelta.startsWith("-")
+  const activePreset = (query.period || ctx.preferences.defaultDashboardPeriod).toUpperCase()
 
   return (
-    <>
-      {recapState.unviewedRecap && query.valPopup !== "1" && (
-        <RecapPopupModal
-          recapId={recapState.unviewedRecap.id}
-          monthKey={recapState.unviewedRecap.monthKey}
-          revision={recapState.unviewedRecap.revision}
-          snapshot={recapState.unviewedRecap.snapshot}
-        />
-      )}
-
-      {valPopup && (!recapState.unviewedRecap || query.valPopup === "1") && (
-        <MonthlyValuationModal data={valPopup} autoOpen={true} />
-      )}
-
-      <div className="space-y-6">
-        {/* Header + Global Dashboard Period Selector */}
-        <div className="flex flex-wrap items-end justify-between gap-4">
-          <div>
-            <h1 className="text-2xl font-bold tracking-tight">
-              {personName ? `${personName}'s Dashboard` : "Financial Dashboard"}
-            </h1>
-            <p className="text-sm text-[var(--muted)] mt-1">
-              Period: <strong>{resolvedRange.label}</strong> ({resolvedRange.startDateStr} → {resolvedRange.endDateStr})
-              {cashFlow.hasPartialMonths ? " · Includes partial current month (*)" : ""}
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            {(
-              [
-                ["LAST_3_MONTHS", "3M"],
-                ["LAST_6_MONTHS", "6M"],
-                ["LAST_12_MONTHS", "12M"],
-                ["ALL_TIME", "All Time"],
-              ] as const
-            ).map(([val, label]) => (
-              <Button
-                key={val}
-                asChild
-                size="sm"
-                variant={resolvedRange.preset === val ? "default" : "secondary"}
-              >
-                <Link href={`/?period=${val}`}>{label}</Link>
-              </Button>
-            ))}
-            <Button asChild size="sm">
-              <Link href="/transactions">
-                <Plus className="h-4 w-4" />
-                Record Txn
-              </Link>
-            </Button>
-          </div>
-        </div>
-
-        {/* Monthly Recap Availability Banner */}
-        {recapState.recaps.length > 0 && (
-          <div className="rounded-xl border border-[var(--primary)]/30 bg-[var(--primary)]/10 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
-            <div className="flex items-center gap-2">
-              <Sparkles className="h-4 w-4 text-[var(--primary)] shrink-0" />
-              <span>
-                <strong>{recapState.recaps[0].monthKey} Monthly Recap</strong> is available (Credits{" "}
-                {formatINR(recapState.recaps[0].snapshot.totalCredits)} · Debits{" "}
-                {formatINR(recapState.recaps[0].snapshot.totalDebits)}).
-              </span>
+    <div className="space-y-10">
+      <PageHeader
+        title="Dashboard"
+        actions={
+          <>
+            <div className="inline-flex items-center rounded-[8px] bg-[var(--surface)] p-1 border border-[var(--border)]">
+              {(
+                [
+                  ["LAST_3_MONTHS", "3M"],
+                  ["LAST_6_MONTHS", "6M"],
+                  ["LAST_12_MONTHS", "12M"],
+                  ["ALL_TIME", "All"],
+                ] as const
+              ).map(([val, label]) => {
+                const active = activePreset === val
+                return (
+                  <Link
+                    key={val}
+                    href={`/?period=${val}`}
+                    className={`rounded-[6px] px-2.5 py-1 text-xs font-medium no-underline transition-colors ${
+                      active
+                        ? "bg-[var(--surface-elevated)] text-[var(--text)]"
+                        : "text-[var(--text-secondary)] hover:text-[var(--text)]"
+                    }`}
+                  >
+                    {label}
+                  </Link>
+                )
+              })}
             </div>
-            <Button asChild variant="secondary" size="sm">
-              <Link href="/recaps">View Recaps →</Link>
+            <Button asChild size="sm">
+              <Link href="/transactions?add=1">
+                <Plus className="h-4 w-4" />
+                Add
+              </Link>
             </Button>
+          </>
+        }
+      />
+
+      <Suspense fallback={null}>
+        <DashboardModalsAndBanner
+          userId={ctx.userId}
+          timezone={ctx.timezone}
+          currency={ctx.currency}
+          remindersEnabled={ctx.preferences.investmentValuationReminders}
+          forceValPopup={query.valPopup === "1"}
+        />
+      </Suspense>
+
+      {/* 1. Hero Net Worth */}
+      <Suspense
+        fallback={
+          <div className="rounded-[12px] bg-[var(--surface)] p-6 space-y-4">
+            <Skeleton className="h-4 w-24" />
+            <Skeleton className="h-10 w-52" />
+            <Skeleton className="h-4 w-80" />
           </div>
-        )}
+        }
+      >
+        <HeroNetWorthSection userId={ctx.userId} timezone={ctx.timezone} />
+      </Suspense>
 
-        {/* 4 Core Financial Metric Cards */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <Card>
-            <CardHeader className="pb-2">
-              <CardDescription>Recognised Income ({resolvedRange.label})</CardDescription>
-              <CardTitle className="text-2xl font-bold tabular-nums text-[var(--credit)] flex items-center gap-1.5">
-                <ArrowDownLeft className="h-5 w-5" aria-hidden="true" />
-                {formatINR(cashFlow.totalCredits)}
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-1 text-[11px] text-[var(--muted)]">
-              <p className="m-0">{formatComparisonNote("prev month", comparisons.credits.vsPrevMonth)}</p>
-              <p className="m-0">{formatComparisonNote("prev 3M avg", comparisons.credits.vsPrev3Avg)}</p>
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader className="pb-2">
-              <CardDescription>Recognised Expenditure ({resolvedRange.label})</CardDescription>
-              <CardTitle className="text-2xl font-bold tabular-nums text-[var(--debit)] flex items-center gap-1.5">
-                <ArrowUpRight className="h-5 w-5" aria-hidden="true" />
-                {formatINR(cashFlow.totalDebits)}
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-1 text-[11px] text-[var(--muted)]">
-              <p className="m-0">{formatComparisonNote("prev month", comparisons.debits.vsPrevMonth)}</p>
-              <p className="m-0">{formatComparisonNote("prev 3M avg", comparisons.debits.vsPrev3Avg)}</p>
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader className="pb-2">
-              <CardDescription>Income–Expenditure Delta</CardDescription>
-              <CardTitle
-                className={`text-2xl font-bold tabular-nums ${
-                  deltaIsNeg ? "text-[var(--debit)]" : "text-[var(--delta)]"
-                }`}
-              >
-                {formatINR(cashFlow.cashFlowDelta, { signed: true })}
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-1 text-[11px] text-[var(--muted)]">
-              <p className="m-0">{formatComparisonNote("prev month", comparisons.delta.vsPrevMonth)}</p>
-              <p className="m-0">
-                Avg/mo: <strong>{formatINR(cashFlow.averageMonthlyDelta, { signed: true })}</strong>
-              </p>
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader className="pb-2">
-              <CardDescription>Liquid Cash-Flow Delta ({resolvedRange.label})</CardDescription>
-              <CardTitle
-                className={`text-2xl font-bold tabular-nums ${
-                  cashFlow.liquidCashFlowDelta.startsWith("-")
-                    ? "text-[var(--debit)]"
-                    : "text-[var(--primary)]"
-                }`}
-              >
-                {formatINR(cashFlow.liquidCashFlowDelta, { signed: true })}
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="text-[11px] text-[var(--muted)]">
-              <p className="m-0">
-                Inflows {formatINR(cashFlow.liquidInflows)} · Outflows {formatINR(cashFlow.liquidOutflows)} (excludes card purchases until repaid &amp; balance adjustments).
-              </p>
-            </CardContent>
-          </Card>
-        </div>
-
-        {/* V2 & V2.1 Balances, Credit Cards & Net Worth Strip */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 tabular-nums">
-          <Card>
-            <CardHeader className="pb-1">
-              <CardDescription>Recorded Liquid Balance</CardDescription>
-              <CardTitle className="text-lg font-bold">
-                {formatINR(accountTotals.totalLiquidBalance)}
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="text-[11px] text-[var(--muted)]">
-              Across active liquid accounts ·{" "}
-              <Link href="/accounts" className="text-[var(--primary)] hover:underline">
-                Accounts →
-              </Link>
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader className="pb-1">
-              <CardDescription>Credit Card Outstanding</CardDescription>
-              <CardTitle className="text-lg font-bold text-[var(--debit)]">
-                {formatINR(ccDash.totalOutstanding)}
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="text-[11px] text-[var(--muted)]">
-              Billed unpaid: <strong className="text-[var(--text)]">{formatINR(ccDash.totalUpcomingDue)}</strong> ·{" "}
-              <Link href="/credit-cards" className="text-[var(--primary)] hover:underline">
-                Cards →
-              </Link>
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader className="pb-1">
-              <CardDescription>Recorded Net Worth</CardDescription>
-              <CardTitle className="text-lg font-bold">
-                {formatINR(nwDash.current.netWorth)}
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="text-[11px] text-[var(--muted)]">
-              Investments <strong className="text-[var(--text)]">{formatINR(nwDash.current.investmentAssets)}</strong> ·{" "}
-              Liabilities <strong className="text-[var(--debit)]">{formatINR(nwDash.current.totalLiabilities)}</strong> ·{" "}
-              <Badge tone={nwDash.current.completenessStatus === "COMPLETE" ? "credit" : "delta"}>
-                {nwDash.current.completenessStatus}
-              </Badge>{" "}
-              <Link href="/net-worth" className="text-[var(--primary)] hover:underline">
-                Net Worth →
-              </Link>
-            </CardContent>
-          </Card>
-        </div>
-
-        {/* Independent Monthly Cash-Flow Grouped Bar Chart */}
-        <GroupedCashFlowChartCard
-          initialPreset={resolvedRange.preset}
-          initialStart={resolvedRange.startDateStr}
-          initialEnd={resolvedRange.endDateStr}
-          initialSeries={cashFlow.series}
-          initialHasPartial={cashFlow.hasPartialMonths}
+      {/* 2. Period Summary (3 numbers in one row separated by thin dividers) */}
+      <Suspense
+        fallback={
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-6 py-4 border-t border-b border-[var(--border)]">
+            <Skeleton className="h-12 w-36" />
+            <Skeleton className="h-12 w-36" />
+            <Skeleton className="h-12 w-36" />
+          </div>
+        }
+      >
+        <PeriodSummaryRow
+          userId={ctx.userId}
+          timezone={ctx.timezone}
+          presetQuery={query.period}
+          customStart={query.startDate}
+          customEnd={query.endDate}
+          fallbackPreset={ctx.preferences.defaultDashboardPeriod}
         />
+      </Suspense>
 
-        {/* Independent Monthly Delta & Average Line Chart */}
-        <MonthlyDeltaLineChartCard
-          initialPreset={resolvedRange.preset}
-          initialStart={resolvedRange.startDateStr}
-          initialEnd={resolvedRange.endDateStr}
-          initialSeries={cashFlow.series}
-          initialAverageNumber={cashFlow.averageMonthlyDeltaNumber}
-          initialAverageExact={cashFlow.averageMonthlyDelta}
-        />
-
-        {/* Independent Category Debit & Credit Overview Charts */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <CategoryOverviewChartCard
-            direction="DEBIT"
-            initialPreset={resolvedRange.preset}
-            initialStart={resolvedRange.startDateStr}
-            initialEnd={resolvedRange.endDateStr}
-            initialTotalExact={categoryAnalytics.debits.totalExact}
-            initialItems={categoryAnalytics.debits.items}
+      {/* 3. Two columns: Spending by category & Upcoming bills */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-10">
+        <Suspense fallback={<ListRowsSkeleton rows={5} />}>
+          <SpendingByCategorySection
+            userId={ctx.userId}
+            timezone={ctx.timezone}
+            presetQuery={query.period}
+            customStart={query.startDate}
+            customEnd={query.endDate}
+            fallbackPreset={ctx.preferences.defaultDashboardPeriod}
           />
-          <CategoryOverviewChartCard
-            direction="CREDIT"
-            initialPreset={resolvedRange.preset}
-            initialStart={resolvedRange.startDateStr}
-            initialEnd={resolvedRange.endDateStr}
-            initialTotalExact={categoryAnalytics.credits.totalExact}
-            initialItems={categoryAnalytics.credits.items}
-          />
-        </div>
+        </Suspense>
 
-        {/* Upcoming & Overdue Recurring Commitments + Recent Transactions */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <Card>
-            <CardHeader className="flex flex-row items-center justify-between">
-              <div>
-                <CardTitle className="flex items-center gap-2">
-                  <CalendarClock className="h-4 w-4 text-[var(--primary)]" />
-                  Upcoming &amp; Overdue Commitments
-                </CardTitle>
-                <CardDescription>
-                  {commitmentsData.overdueCount > 0
-                    ? `${commitmentsData.overdueCount} overdue payment(s) require attention.`
-                    : "Unconfirmed recurring occurrences."}
-                </CardDescription>
-              </div>
-              <Button asChild variant="secondary" size="sm">
-                <Link href="/recurring">Manage →</Link>
-              </Button>
-            </CardHeader>
-            <CardContent>
-              {commitments.length === 0 ? (
-                <p className="py-6 text-center text-xs text-[var(--muted)]">
-                  No pending recurring commitments.{" "}
-                  <Link href="/recurring" className="text-[var(--primary)] underline">
-                    Add a schedule
-                  </Link>
-                </p>
-              ) : (
-                <ul className="divide-y divide-[var(--border)] text-xs">
-                  {commitments.map(occ => (
-                    <li key={occ.id} className="py-2.5 flex items-center justify-between gap-2">
-                      <div>
-                        <span className="font-semibold">{occ.paymentName}</span>
-                        <span className="text-[var(--muted)] block">
-                          Due {occ.dueStr} · {occ.account.name}
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        {occ.derivedState === "OVERDUE" ? (
-                          <Badge tone="debit">
-                            <AlertTriangle className="h-3 w-3" />
-                            Overdue
-                          </Badge>
-                        ) : occ.derivedState === "DUE_TODAY" ? (
-                          <Badge tone="delta">Due Today</Badge>
-                        ) : (
-                          <Badge tone="primary">Upcoming</Badge>
-                        )}
-                        <strong className="tabular-nums">{formatINR(occ.expectedAmount)}</strong>
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader className="flex flex-row items-center justify-between">
-              <div>
-                <CardTitle>Recent Transactions</CardTitle>
-                <CardDescription>Latest posted entries across all financial accounts.</CardDescription>
-              </div>
-              <Button asChild variant="secondary" size="sm">
-                <Link href="/transactions">Ledger →</Link>
-              </Button>
-            </CardHeader>
-            <CardContent>
-              {recentTransactions.length === 0 ? (
-                <p className="py-6 text-center text-xs text-[var(--muted)]">
-                  No transactions recorded yet.{" "}
-                  <Link href="/transactions" className="text-[var(--primary)] underline">
-                    Add your first transaction
-                  </Link>
-                </p>
-              ) : (
-                <ul className="divide-y divide-[var(--border)] text-xs">
-                  {recentTransactions.map(tx => (
-                    <li key={tx.id} className="py-2.5 flex items-center justify-between gap-2">
-                      <div>
-                        <span className="font-medium">
-                          {tx.description || tx.fundName || tx.subcategory.name}
-                        </span>
-                        <span className="text-[var(--muted)] block">
-                          {formatLocalDate(tx.transactionDate, ctx.timezone)} · {tx.account.name} ·{" "}
-                          {tx.category.name}
-                        </span>
-                      </div>
-                      <strong
-                        className={`tabular-nums ${
-                          tx.type === "CREDIT" ? "text-[var(--credit)]" : "text-[var(--debit)]"
-                        }`}
-                      >
-                        {tx.type === "CREDIT" ? "+" : "−"}
-                        {formatINR(tx.amount)}
-                      </strong>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </CardContent>
-          </Card>
-        </div>
+        <Suspense fallback={<ListRowsSkeleton rows={5} />}>
+          <UpcomingBillsSection userId={ctx.userId} timezone={ctx.timezone} />
+        </Suspense>
       </div>
-    </>
+
+      {/* 4. Cash Flow Bar Chart */}
+      <Suspense fallback={<Skeleton className="h-64 w-full" />}>
+        <DashboardCashFlowSection
+          userId={ctx.userId}
+          timezone={ctx.timezone}
+          presetQuery={query.period}
+          customStart={query.startDate}
+          customEnd={query.endDate}
+          fallbackPreset={ctx.preferences.defaultDashboardPeriod}
+        />
+      </Suspense>
+
+      {/* 5. Recent Transactions */}
+      <Suspense fallback={<ListRowsSkeleton rows={6} />}>
+        <RecentTransactionsSection userId={ctx.userId} timezone={ctx.timezone} />
+      </Suspense>
+    </div>
   )
 }

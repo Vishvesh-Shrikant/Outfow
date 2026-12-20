@@ -1,3 +1,4 @@
+import { Suspense } from "react"
 import Link from "next/link"
 import { LiabilityType } from "@prisma/client"
 import { Archive, ArchiveRestore, CheckCircle2, RefreshCw, Scale } from "lucide-react"
@@ -12,7 +13,9 @@ import { NetWorthHistoryLineChart } from "@/components/charts/wealth-charts"
 import { IdempotencyInput } from "@/components/idempotency-input"
 import { MonthlyValuationModal } from "@/components/monthly-valuation-modal"
 import { StatusBanner } from "@/components/status-banner"
-import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/primitives"
+import { Money } from "@/components/ui/money"
+import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, PageHeader } from "@/components/ui/primitives"
+import { ChartCardSkeleton, ListCardSkeleton, MetricGridSkeleton } from "@/components/ui/skeletons"
 import { requireAuthenticatedContext } from "@/lib/services/auth.service"
 import { LIABILITY_TYPE_LABELS, listLiabilitiesWithLatest } from "@/lib/services/liabilities.service"
 import { getMonthlyValuationPopupData } from "@/lib/services/monthly-valuation.service"
@@ -20,53 +23,34 @@ import { getNetWorthWorkspace } from "@/lib/services/net-worth.service"
 import { localMonthKey, localToday } from "@/lib/timezone"
 import { formatINR } from "@/lib/utils"
 
-export default async function NetWorthPage({
-  searchParams,
+async function MonthlyUpdateHeaderTrigger({
+  userId,
+  timezone,
 }: {
-  searchParams: Promise<Record<string, string | undefined>>
+  userId: string
+  timezone: string
 }) {
-  const ctx = await requireAuthenticatedContext()
-  const query = await searchParams
-  const todayStr = localToday(ctx.timezone)
-  const curMonth = localMonthKey(ctx.timezone)
-  const period = query.period || "LAST_6_MONTHS"
+  const popupData = await getMonthlyValuationPopupData(userId, timezone, { forceLoad: true })
+  if (!popupData) return null
+  return <MonthlyValuationModal data={popupData} autoOpen={false} triggerLabel="Monthly Update" />
+}
 
-  const [nw, liabilitiesData, popupData] = await Promise.all([
-    getNetWorthWorkspace(ctx.userId, ctx.timezone, { period }),
-    listLiabilitiesWithLatest(ctx.userId),
-    getMonthlyValuationPopupData(ctx.userId, ctx.timezone, { forceLoad: true }),
-  ])
+async function NetWorthOverviewSection({
+  userId,
+  timezone,
+  period,
+}: {
+  userId: string
+  timezone: string
+  period: string
+}) {
+  const nw = await getNetWorthWorkspace(userId, timezone, { period })
 
   const { current, latestCompletedSnapshot, monthlyChange, chartSeries, historyRows } = nw
-  const editingLiab = query.editLiability
-    ? liabilitiesData.items.find(l => l.id === query.editLiability) ?? null
-    : null
-
   const nwIsNeg = current.netWorth.startsWith("-")
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">Net Worth &amp; Liabilities</h1>
-          <p className="text-sm text-[var(--muted)] mt-1">
-            Recorded assets (accounts + latest investment market values) minus recorded liabilities (credit cards + loans). Goal allocations &amp; cost bases are never double-counted.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          {popupData && <MonthlyValuationModal data={popupData} autoOpen={false} triggerLabel="Monthly Update" />}
-          <form action={recomputeNetWorthSnapshotAction}>
-            <input type="hidden" name="month" value={curMonth} />
-            <Button type="submit" variant="secondary" size="sm">
-              <RefreshCw className="h-3.5 w-3.5" />
-              Refresh Snapshot
-            </Button>
-          </form>
-        </div>
-      </div>
-
-      <StatusBanner saved={query.saved} error={query.error} />
 
       <Card>
         <CardContent className="pt-4">
@@ -99,85 +83,59 @@ export default async function NetWorthPage({
         </CardContent>
       </Card>
 
-      {/* Summary Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 tabular-nums">
-        <Card>
-          <CardHeader className="pb-1">
-            <CardDescription>Total Recorded Net Worth</CardDescription>
-            <CardTitle
-              className={`text-2xl font-bold ${nwIsNeg ? "text-[var(--debit)]" : "text-[var(--credit)]"}`}
-            >
-              {formatINR(current.netWorth)}
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="text-xs text-[var(--muted)] space-y-1">
-            <div className="flex items-center gap-1.5">
-              <Badge
-                tone={
-                  current.completenessStatus === "COMPLETE"
-                    ? "credit"
-                    : current.completenessStatus === "ESTIMATED"
-                      ? "delta"
-                      : "debit"
-                }
-              >
-                {current.completenessStatus}
-              </Badge>
-              {monthlyChange && (
-                <span>
-                  {formatINR(monthlyChange.absoluteDiff, { signed: true })}
-                  {monthlyChange.percentChange !== null ? ` (${monthlyChange.percentChange}%)` : ""} vs prev mo
-                </span>
+      {/* Headline Net Worth */}
+      <div className="rounded-[12px] bg-[var(--surface)] p-6 space-y-5">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <p className="text-[13px] font-medium text-[var(--text-secondary)] m-0">Net worth</p>
+            <div className="mt-1.5 flex items-baseline gap-2">
+              <Money
+                value={current.netWorth}
+                className="text-3xl sm:text-4xl font-semibold tracking-tight"
+              />
+              {current.completenessStatus !== "COMPLETE" && (
+                <span className="text-xs text-[var(--muted)]">est.</span>
               )}
             </div>
-          </CardContent>
-        </Card>
+            {monthlyChange && (
+              <p className="text-xs text-[var(--muted)] mt-1 mb-0 tabular-nums">
+                {formatINR(monthlyChange.absoluteDiff, { signed: true })}
+                {monthlyChange.percentChange !== null ? ` (${monthlyChange.percentChange}%)` : ""} vs prev mo
+              </p>
+            )}
+          </div>
+          {latestCompletedSnapshot && (
+            <div className="text-right">
+              <span className="text-xs text-[var(--muted)] block">
+                Last completed ({latestCompletedSnapshot.monthKey})
+              </span>
+              <Money value={latestCompletedSnapshot.netWorth} className="text-lg font-semibold" />
+            </div>
+          )}
+        </div>
 
-        <Card>
-          <CardHeader className="pb-1">
-            <CardDescription>Total Assets</CardDescription>
-            <CardTitle className="text-2xl font-bold text-[var(--credit)]">
-              {formatINR(current.totalAssets)}
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="text-xs text-[var(--muted)]">
-            Accounts {formatINR(current.accountAssets)} · Investments {formatINR(current.investmentAssets)}
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader className="pb-1">
-            <CardDescription>Total Liabilities</CardDescription>
-            <CardTitle className="text-2xl font-bold text-[var(--debit)]">
-              {formatINR(current.totalLiabilities)}
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="text-xs text-[var(--muted)]">
-            Cards {formatINR(current.creditCardLiabilities)} · Loans/Other {formatINR(current.manualLiabilities)}
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader className="pb-1">
-            <CardDescription>Latest Completed Snapshot</CardDescription>
-            <CardTitle className="text-xl font-bold">
-              {latestCompletedSnapshot ? formatINR(latestCompletedSnapshot.netWorth) : "—"}
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="text-xs text-[var(--muted)]">
-            {latestCompletedSnapshot
-              ? `${latestCompletedSnapshot.monthKey} (${latestCompletedSnapshot.completenessStatus})`
-              : "No completed month snapshot yet"}
-          </CardContent>
-        </Card>
+        <div className="pt-4 border-t border-[var(--border)] flex flex-wrap items-center gap-x-8 gap-y-2 text-sm">
+          <div className="flex items-baseline gap-2">
+            <span className="text-[13px] text-[var(--muted)]">Assets</span>
+            <Money value={current.totalAssets} tone="credit" className="font-medium" />
+          </div>
+          <div className="flex items-baseline gap-2">
+            <span className="text-[13px] text-[var(--muted)]">Liabilities</span>
+            <Money
+              value={current.totalLiabilities}
+              tone={Number(current.totalLiabilities) > 0 ? "debit" : "neutral"}
+              className="font-medium"
+            />
+          </div>
+        </div>
       </div>
 
       {/* Net Worth History Chart */}
       <Card>
         <CardHeader className="flex flex-row items-center justify-between gap-4 flex-wrap">
           <div>
-            <CardTitle>Net Worth History</CardTitle>
-            <CardDescription>Monthly snapshots of net worth, total assets, and total liabilities</CardDescription>
+            <CardTitle>Net worth</CardTitle>
+            <CardDescription>Monthly net worth, assets, and liabilities.</CardDescription>
           </div>
           <div className="flex items-center gap-1.5">
             {(
@@ -254,7 +212,83 @@ export default async function NetWorthPage({
         </Card>
       </div>
 
-      {/* Manual Liability Management */}
+      {/* Monthly Net Worth Snapshots Table */}
+      <Card>
+        <CardHeader>
+          <CardTitle>Monthly snapshots</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs border-collapse tabular-nums">
+              <thead>
+                <tr className="border-b border-[var(--border)] text-left text-[var(--muted)]">
+                  <th className="py-2 pr-3">Month</th>
+                  <th className="py-2 px-3 text-right">Total Assets</th>
+                  <th className="py-2 px-3 text-right">Total Liabilities</th>
+                  <th className="py-2 px-3 text-right">Net Worth</th>
+                  <th className="py-2 pl-3 text-right">Monthly Change</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--border)]">
+                {historyRows.map(row => (
+                  <tr key={row.id}>
+                    <td className="py-2.5 pr-3 font-medium">{row.monthKey}</td>
+                    <td className="py-2.5 px-3 text-right text-[var(--credit)]">
+                      {formatINR(row.totalAssets)}
+                    </td>
+                    <td className="py-2.5 px-3 text-right text-[var(--debit)]">
+                      {formatINR(row.totalLiabilities)}
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-bold">
+                      {formatINR(row.netWorth)}
+                      {row.completenessStatus !== "COMPLETE" && (
+                        <span className="text-[11px] font-normal text-[var(--muted)] ml-1">est.</span>
+                      )}
+                    </td>
+                    <td className="py-2.5 pl-3 text-right">
+                      {row.change ? (
+                        <span
+                          className={
+                            row.change.absoluteDiff.startsWith("-")
+                              ? "text-[var(--debit)]"
+                              : "text-[var(--credit)]"
+                          }
+                        >
+                          {formatINR(row.change.absoluteDiff, { signed: true })}
+                          {row.change.percentChange !== null ? ` (${row.change.percentChange}%)` : ""}
+                        </span>
+                      ) : (
+                        "—"
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </CardContent>
+      </Card>
+    </div>
+  )
+}
+
+async function LiabilitiesSection({
+  userId,
+  timezone,
+  editLiabilityId,
+}: {
+  userId: string
+  timezone: string
+  editLiabilityId?: string
+}) {
+  const todayStr = localToday(timezone)
+  const liabilitiesData = await listLiabilitiesWithLatest(userId)
+  const editingLiab = editLiabilityId
+    ? liabilitiesData.items.find(l => l.id === editLiabilityId) ?? null
+    : null
+
+  return (
+      /* Manual Liability Management */
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
@@ -262,7 +296,7 @@ export default async function NetWorthPage({
             {editingLiab ? `Edit Liability: ${editingLiab.name}` : "Add Manual Liability"}
           </CardTitle>
           <CardDescription>
-            Track loans or borrowed money not already represented by credit cards or bank accounts. Updating outstanding amounts does not create transactions.
+            Track loans or borrowed money separately from credit cards.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-5">
@@ -332,14 +366,14 @@ export default async function NetWorthPage({
                     <div>
                       <div className="flex items-center gap-2 flex-wrap">
                         <strong className="text-sm">{l.name}</strong>
-                        <Badge tone="neutral">{LIABILITY_TYPE_LABELS[l.liabilityType]}</Badge>
-                        <Badge
-                          tone={l.status === "SETTLED" ? "credit" : l.status === "ARCHIVED" ? "neutral" : "debit"}
-                        >
-                          {l.status}
-                        </Badge>
+                        {l.status !== "ACTIVE" && (
+                          <Badge tone={l.status === "SETTLED" ? "credit" : "neutral"}>
+                            {l.status}
+                          </Badge>
+                        )}
                       </div>
                       <span className="text-[var(--muted)] block mt-0.5 tabular-nums">
+                        {LIABILITY_TYPE_LABELS[l.liabilityType]} ·{" "}
                         {l.institution ? `${l.institution} · ` : ""}
                         Last updated {l.latestValuationDateStr ?? "—"}
                         {l.originalPrincipal ? ` · Orig. ${formatINR(l.originalPrincipal)}` : ""}
@@ -418,73 +452,60 @@ export default async function NetWorthPage({
           )}
         </CardContent>
       </Card>
+  )
+}
 
-      {/* Monthly Net Worth Snapshots Table */}
-      <Card>
-        <CardHeader>
-          <CardTitle>Monthly Net Worth History</CardTitle>
-          <CardDescription>Point-in-time monthly snapshots (recomputed only when affected valuations or balances change)</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs border-collapse tabular-nums">
-              <thead>
-                <tr className="border-b border-[var(--border)] text-left text-[var(--muted)]">
-                  <th className="py-2 pr-3">Month</th>
-                  <th className="py-2 px-3 text-right">Total Assets</th>
-                  <th className="py-2 px-3 text-right">Total Liabilities</th>
-                  <th className="py-2 px-3 text-right">Net Worth</th>
-                  <th className="py-2 px-3 text-right">Monthly Change</th>
-                  <th className="py-2 pl-3">Completeness</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[var(--border)]">
-                {historyRows.map(row => (
-                  <tr key={row.id}>
-                    <td className="py-2.5 pr-3 font-medium">{row.monthKey}</td>
-                    <td className="py-2.5 px-3 text-right text-[var(--credit)]">
-                      {formatINR(row.totalAssets)}
-                    </td>
-                    <td className="py-2.5 px-3 text-right text-[var(--debit)]">
-                      {formatINR(row.totalLiabilities)}
-                    </td>
-                    <td className="py-2.5 px-3 text-right font-bold">{formatINR(row.netWorth)}</td>
-                    <td className="py-2.5 px-3 text-right">
-                      {row.change ? (
-                        <span
-                          className={
-                            row.change.absoluteDiff.startsWith("-")
-                              ? "text-[var(--debit)]"
-                              : "text-[var(--credit)]"
-                          }
-                        >
-                          {formatINR(row.change.absoluteDiff, { signed: true })}
-                          {row.change.percentChange !== null ? ` (${row.change.percentChange}%)` : ""}
-                        </span>
-                      ) : (
-                        "—"
-                      )}
-                    </td>
-                    <td className="py-2.5 pl-3">
-                      <Badge
-                        tone={
-                          row.completenessStatus === "COMPLETE"
-                            ? "credit"
-                            : row.completenessStatus === "ESTIMATED"
-                              ? "delta"
-                              : "debit"
-                        }
-                      >
-                        {row.completenessStatus}
-                      </Badge>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+export default async function NetWorthPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | undefined>>
+}) {
+  const ctx = await requireAuthenticatedContext()
+  const query = await searchParams
+  const curMonth = localMonthKey(ctx.timezone)
+  const period = query.period || "LAST_6_MONTHS"
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title="Net Worth"
+        subtitle="Assets minus liabilities across your accounts, investments, and loans."
+        actions={
+          <>
+            <Suspense fallback={null}>
+              <MonthlyUpdateHeaderTrigger userId={ctx.userId} timezone={ctx.timezone} />
+            </Suspense>
+            <form action={recomputeNetWorthSnapshotAction}>
+              <input type="hidden" name="month" value={curMonth} />
+              <Button type="submit" variant="secondary" size="sm">
+                <RefreshCw className="h-3.5 w-3.5" />
+                Refresh snapshot
+              </Button>
+            </form>
+          </>
+        }
+      />
+
+      <StatusBanner saved={query.saved} error={query.error} />
+
+      <Suspense
+        fallback={
+          <div className="space-y-6">
+            <MetricGridSkeleton count={4} />
+            <ChartCardSkeleton />
           </div>
-        </CardContent>
-      </Card>
+        }
+      >
+        <NetWorthOverviewSection userId={ctx.userId} timezone={ctx.timezone} period={period} />
+      </Suspense>
+
+      <Suspense fallback={<ListCardSkeleton rows={4} />}>
+        <LiabilitiesSection
+          userId={ctx.userId}
+          timezone={ctx.timezone}
+          editLiabilityId={query.editLiability}
+        />
+      </Suspense>
     </div>
   )
 }

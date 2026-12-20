@@ -6,6 +6,20 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
 }
 
+/**
+ * Formats an ISO date string ("YYYY-MM-DD") as "30 Dec".
+ */
+export function formatShortDueDate(isoDateStr: string): string {
+  const parts = isoDateStr.split("-").map(Number)
+  if (parts.length !== 3 || parts.some(Number.isNaN)) return isoDateStr
+  const d = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2]))
+  return new Intl.DateTimeFormat("en-GB", {
+    day: "numeric",
+    month: "short",
+    timeZone: "UTC",
+  }).format(d)
+}
+
 export function toDecimal(value: Prisma.Decimal | string | number | null | undefined): Prisma.Decimal {
   if (value === null || value === undefined) return new Prisma.Decimal(0)
   if (value instanceof Prisma.Decimal) return value

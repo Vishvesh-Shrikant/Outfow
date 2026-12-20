@@ -1,3 +1,4 @@
+import { Suspense } from "react"
 import Link from "next/link"
 import { CreditCard } from "lucide-react"
 import {
@@ -8,28 +9,30 @@ import {
 } from "@/app/actions"
 import { IdempotencyInput } from "@/components/idempotency-input"
 import { StatusBanner } from "@/components/status-banner"
-import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/primitives"
+import { Money } from "@/components/ui/money"
+import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, PageHeader } from "@/components/ui/primitives"
+import { FormCardSkeleton, ListCardSkeleton, MetricGridSkeleton } from "@/components/ui/skeletons"
 import { db } from "@/lib/db"
 import { requireAuthenticatedContext } from "@/lib/services/auth.service"
 import { listCreditCardsWithMetrics } from "@/lib/services/credit-cards.service"
 import { formatLocalDate, localMonthKey, localToday } from "@/lib/timezone"
 import { formatINR } from "@/lib/utils"
 
-export default async function CreditCardsPage({
-  searchParams,
+async function CreditCardsContent({
+  userId,
+  timezone,
 }: {
-  searchParams: Promise<Record<string, string | undefined>>
+  userId: string
+  timezone: string
 }) {
-  const ctx = await requireAuthenticatedContext()
-  const query = await searchParams
-  const todayStr = localToday(ctx.timezone)
-  const curMonth = localMonthKey(ctx.timezone)
+  const todayStr = localToday(timezone)
+  const curMonth = localMonthKey(timezone)
 
   const [ccData, assetAccounts] = await Promise.all([
-    listCreditCardsWithMetrics(ctx.userId, ctx.timezone),
+    listCreditCardsWithMetrics(userId, timezone),
     db.financialAccount.findMany({
       where: {
-        userId: ctx.userId,
+        userId,
         archivedAt: null,
         type: { in: ["SAVINGS", "CURRENT", "CASH", "WALLET"] },
       },
@@ -38,20 +41,7 @@ export default async function CreditCardsPage({
   ])
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">Credit Cards</h1>
-          <p className="text-sm text-[var(--muted)] mt-1">
-            Track credit card liabilities, billing cycles, statement allocations, and repayments without double-counting expenditure.
-          </p>
-        </div>
-        <Button asChild size="sm">
-          <Link href="/transactions">Record Card Purchase</Link>
-        </Button>
-      </div>
-
-      <StatusBanner saved={query.saved} error={query.error} />
+    <>
 
       <Card className="border-[var(--primary)]/30 bg-[var(--surface-elevated)]/60">
         <CardHeader className="pb-2">
@@ -87,34 +77,25 @@ export default async function CreditCardsPage({
         </CardContent>
       </Card>
 
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 tabular-nums">
-        <Card>
-          <CardHeader className="pb-1">
-            <CardDescription>Total Recorded Outstanding</CardDescription>
-            <CardTitle className="text-xl font-bold text-[var(--debit)]">
-              {formatINR(ccData.totalOutstanding)}
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="text-xs text-[var(--muted)]">
-            Derived from recorded purchases, fees, interest, refunds &amp; repayments
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader className="pb-1">
-            <CardDescription>Combined Credit Limit</CardDescription>
-            <CardTitle className="text-xl font-bold">{formatINR(ccData.totalCreditLimit)}</CardTitle>
-          </CardHeader>
-          <CardContent className="text-xs text-[var(--muted)]">Across active credit cards</CardContent>
-        </Card>
-        <Card>
-          <CardHeader className="pb-1">
-            <CardDescription>Billed Unpaid Statements</CardDescription>
-            <CardTitle className="text-xl font-bold text-[var(--delta-text)]">
-              {formatINR(ccData.totalUpcomingDue)}
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="text-xs text-[var(--muted)]">Remaining across open statements</CardContent>
-        </Card>
+      <div className="rounded-[12px] bg-[var(--surface)] p-6 space-y-5">
+        <div>
+          <p className="text-[13px] font-medium text-[var(--text-secondary)] m-0">Total outstanding</p>
+          <Money
+            value={ccData.totalOutstanding}
+            tone={Number(ccData.totalOutstanding) > 0 ? "debit" : "neutral"}
+            className="text-3xl sm:text-4xl font-semibold tracking-tight mt-1.5 block"
+          />
+        </div>
+        <div className="pt-4 border-t border-[var(--border)] flex flex-wrap items-center gap-x-8 gap-y-2 text-sm">
+          <div className="flex items-baseline gap-2">
+            <span className="text-[13px] text-[var(--muted)]">Billed unpaid</span>
+            <Money value={ccData.totalUpcomingDue} className="font-medium" />
+          </div>
+          <div className="flex items-baseline gap-2">
+            <span className="text-[13px] text-[var(--muted)]">Combined limit</span>
+            <Money value={ccData.totalCreditLimit} className="font-medium" />
+          </div>
+        </div>
       </div>
 
       {/* Add Credit Card */}
@@ -122,7 +103,7 @@ export default async function CreditCardsPage({
         <CardHeader>
           <CardTitle>Add Credit Card</CardTitle>
           <CardDescription>
-            Creates a credit card account and billing cycle profile. Never enter full card numbers, CVV, or PIN.
+            Optional last 4 digits only. Never enter full numbers, CVV, or PIN.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -189,9 +170,6 @@ export default async function CreditCardsPage({
                   <div>
                     <div className="flex items-center gap-2 flex-wrap">
                       <CardTitle>{card.account.name}</CardTitle>
-                      {card.account.lastFourDigits && (
-                        <Badge tone="neutral">•••• {card.account.lastFourDigits}</Badge>
-                      )}
                       {card.isOverLimit && <Badge tone="debit">Over Limit</Badge>}
                       {Number(card.overpaymentCreditExact) > 0 && (
                         <Badge tone="credit">
@@ -200,6 +178,7 @@ export default async function CreditCardsPage({
                       )}
                     </div>
                     <CardDescription className="mt-1">
+                      {card.account.lastFourDigits ? `•••• ${card.account.lastFourDigits} · ` : ""}
                       Statement day {card.profile.statementDay} · Due {card.profile.dueDaysAfterStatement} days after statement · Limit {formatINR(card.profile.creditLimit)}
                     </CardDescription>
                   </div>
@@ -326,17 +305,13 @@ export default async function CreditCardsPage({
                                   {formatINR(s.remainingExact)}
                                 </td>
                                 <td className="py-2 px-3">
-                                  <Badge
-                                    tone={
-                                      s.status === "PAID"
-                                        ? "credit"
-                                        : s.isOverdue
-                                          ? "debit"
-                                          : "delta"
-                                    }
-                                  >
-                                    {s.isOverdue ? "OVERDUE" : s.status}
-                                  </Badge>
+                                  {s.isOverdue ? (
+                                    <Badge tone="debit">OVERDUE</Badge>
+                                  ) : (
+                                    <span className="text-[var(--muted)] capitalize">
+                                      {s.status.toLowerCase()}
+                                    </span>
+                                  )}
                                 </td>
                                 <td className="py-2 pl-3 text-right">
                                   {!s.isConfirmed ? (
@@ -372,7 +347,7 @@ export default async function CreditCardsPage({
                         {card.recentTransactions.slice(0, 5).map(t => (
                           <div key={t.id} className="py-1.5 flex items-center justify-between gap-2">
                             <span>
-                              {formatLocalDate(t.transactionDate, ctx.timezone)} ·{" "}
+                              {formatLocalDate(t.transactionDate, timezone)} ·{" "}
                               <strong>{t.description || t.subcategory.name}</strong> ({t.category.name})
                             </span>
                             <strong
@@ -394,6 +369,43 @@ export default async function CreditCardsPage({
           })}
         </div>
       )}
+    </>
+  )
+}
+
+export default async function CreditCardsPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | undefined>>
+}) {
+  const ctx = await requireAuthenticatedContext()
+  const query = await searchParams
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title="Credit Cards"
+        subtitle="Track balances, billing cycles, statements, and repayments."
+        actions={
+          <Button asChild size="sm">
+            <Link href="/transactions?add=1">Record purchase</Link>
+          </Button>
+        }
+      />
+
+      <StatusBanner saved={query.saved} error={query.error} />
+
+      <Suspense
+        fallback={
+          <div className="space-y-6">
+            <MetricGridSkeleton count={3} />
+            <FormCardSkeleton fields={4} />
+            <ListCardSkeleton rows={4} />
+          </div>
+        }
+      >
+        <CreditCardsContent userId={ctx.userId} timezone={ctx.timezone} />
+      </Suspense>
     </div>
   )
 }

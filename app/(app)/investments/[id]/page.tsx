@@ -86,11 +86,12 @@ export default async function InvestmentDetailPage({
         </Link>
         <div className="flex items-center gap-2 flex-wrap">
           <h1 className="text-2xl font-bold tracking-tight">{inv.name}</h1>
-          <Badge tone="primary">{INVESTMENT_TYPE_LABELS[inv.investmentType]}</Badge>
-          <Badge tone={inv.status === "ACTIVE" ? "credit" : "neutral"}>{inv.status}</Badge>
+          {inv.status !== "ACTIVE" && <Badge tone="neutral">{inv.status}</Badge>}
         </div>
         <p className="text-sm text-[var(--muted)] mt-1">
-          {[inv.institution, inv.description].filter(Boolean).join(" · ") || "Manual investment holding"}
+          {[INVESTMENT_TYPE_LABELS[inv.investmentType], inv.institution, inv.description]
+            .filter(Boolean)
+            .join(" · ")}
         </p>
       </div>
 
@@ -115,11 +116,12 @@ export default async function InvestmentDetailPage({
               {effectiveCostBasis ? formatINR(effectiveCostBasis) : "Unavailable"}
             </CardTitle>
           </CardHeader>
-          <CardContent className="text-xs text-[var(--muted)] flex items-center gap-1.5">
-            <span>Status:</span>
-            <Badge tone={inv.costBasisStatus === "KNOWN" ? "credit" : "delta"}>
-              {inv.costBasisStatus.replace("_", " ")}
-            </Badge>
+          <CardContent className="text-xs text-[var(--muted)]">
+            {inv.costBasisStatus === "KNOWN" ? (
+              <span>Known</span>
+            ) : (
+              <Badge tone="delta">{inv.costBasisStatus.replace("_", " ")}</Badge>
+            )}
           </CardContent>
         </Card>
         <Card>

@@ -1,3 +1,4 @@
+import { Suspense } from "react"
 import Link from "next/link"
 import { InvestmentType } from "@prisma/client"
 import { AlertTriangle, Archive, ArchiveRestore, Edit3, ExternalLink, Plus, TrendingUp } from "lucide-react"
@@ -15,7 +16,9 @@ import {
 import { IdempotencyInput } from "@/components/idempotency-input"
 import { MonthlyValuationModal } from "@/components/monthly-valuation-modal"
 import { StatusBanner } from "@/components/status-banner"
-import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/primitives"
+import { Money } from "@/components/ui/money"
+import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, PageHeader, Section, SectionHeader } from "@/components/ui/primitives"
+import { ChartCardSkeleton, FormCardSkeleton, ListCardSkeleton, MetricGridSkeleton } from "@/components/ui/skeletons"
 import { db } from "@/lib/db"
 import { requireAuthenticatedContext } from "@/lib/services/auth.service"
 import {
@@ -26,76 +29,39 @@ import { getMonthlyValuationPopupData } from "@/lib/services/monthly-valuation.s
 import { catchUpUserRecurringSchedules } from "@/lib/services/recurring.service"
 import { queryTransactionsPage } from "@/lib/services/transactions.service"
 import { formatLocalDate, fromDbDate, localToday } from "@/lib/timezone"
-import { formatINR } from "@/lib/utils"
+import { formatINR, formatShortDueDate } from "@/lib/utils"
 
-export default async function InvestmentsPage({
-  searchParams,
+async function MonthlyValuationHeaderTrigger({
+  userId,
+  timezone,
 }: {
-  searchParams: Promise<Record<string, string | undefined>>
+  userId: string
+  timezone: string
 }) {
-  const ctx = await requireAuthenticatedContext()
-  const query = await searchParams
-  const todayStr = localToday(ctx.timezone)
+  const popupData = await getMonthlyValuationPopupData(userId, timezone, { forceLoad: true })
+  if (!popupData) return null
+  return (
+    <MonthlyValuationModal
+      data={popupData}
+      autoOpen={false}
+      triggerLabel="Monthly Valuation Update"
+    />
+  )
+}
+
+async function InvestmentsPortfolioSection({
+  userId,
+  timezone,
+  query,
+}: {
+  userId: string
+  timezone: string
+  query: Record<string, string | undefined>
+}) {
+  const todayStr = localToday(timezone)
   const period = query.period || "LAST_6_MONTHS"
 
-  await catchUpUserRecurringSchedules(ctx.userId, ctx.timezone)
-
-  const [accounts, investmentCategories, sipOccurrences, distinctFunds, historyPage, portfolio, popupData] =
-    await Promise.all([
-      db.financialAccount.findMany({
-        where: { userId: ctx.userId, archivedAt: null },
-        orderBy: { name: "asc" },
-      }),
-      db.category.findMany({
-        where: { userId: ctx.userId, archivedAt: null, requiresFundName: true },
-        orderBy: { name: "asc" },
-        include: { subcategories: { where: { archivedAt: null }, orderBy: { name: "asc" } } },
-      }),
-      db.paymentOccurrence.findMany({
-        where: {
-          userId: ctx.userId,
-          status: "PENDING",
-          category: { requiresFundName: true },
-          recurringPayment: { status: "ACTIVE" },
-        },
-        orderBy: [{ dueDate: "asc" }, { id: "asc" }],
-        take: 20,
-        include: { account: { select: { name: true } } },
-      }),
-      db.transaction.findMany({
-        where: {
-          userId: ctx.userId,
-          voidedAt: null,
-          fundName: { not: null },
-          category: { requiresFundName: true },
-        },
-        distinct: ["fundName"],
-        select: { fundName: true },
-        orderBy: { fundName: "asc" },
-      }),
-      queryTransactionsPage({
-        userId: ctx.userId,
-        timezone: ctx.timezone,
-        type: "DEBIT",
-        onlyInvestments: true,
-        fundName: query.fund || undefined,
-        accountId: query.account || undefined,
-        startDate: query.startDate || undefined,
-        endDate: query.endDate || undefined,
-        cursor: query.cursor || null,
-        limit: 20,
-      }),
-      getInvestmentsPortfolioWorkspace(ctx.userId, ctx.timezone, { period }),
-      getMonthlyValuationPopupData(ctx.userId, ctx.timezone, { forceLoad: true }),
-    ])
-
-  const ready =
-    accounts.length > 0 && investmentCategories.some(c => c.subcategories.length > 0)
-
-  const filterParams: Record<string, string> = {}
-  for (const k of ["fund", "account", "startDate", "endDate"]) {
-    if (query[k]) filterParams[k] = query[k]!
-  }
+  const portfolio = await getInvestmentsPortfolioWorkspace(userId, timezone, { period })
 
   const editingInv = query.editInv
     ? portfolio.items.find(i => i.id === query.editInv) ?? null
@@ -110,32 +76,12 @@ export default async function InvestmentsPage({
     return true
   })
 
-  const activeInvestments = portfolio.items.filter(i => i.status === "ACTIVE")
   const { summary } = portfolio
   const gainIsNeg = summary.unrealisedGainLoss?.startsWith("-") ?? false
   const moChangeIsNeg = summary.monthlyValueChange.startsWith("-")
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">Investments, Valuations &amp; SIPs</h1>
-          <p className="text-sm text-[var(--muted)] mt-1">
-            Register individual holdings, maintain manual market valuations, and track SIP contributions without creating cash-flow side effects.
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {popupData && <MonthlyValuationModal data={popupData} autoOpen={false} triggerLabel="Monthly Valuation Update" />}
-          <Button asChild variant="secondary" size="sm">
-            <a href="https://www.mfcentral.com/" target="_blank" rel="noreferrer">
-              Open MFCentral
-              <ExternalLink className="h-3.5 w-3.5" />
-            </a>
-          </Button>
-        </div>
-      </div>
-
-      <StatusBanner saved={query.saved} error={query.error} />
 
       <Card>
         <CardContent className="pt-4">
@@ -168,81 +114,57 @@ export default async function InvestmentsPage({
         </CardContent>
       </Card>
 
-      {/* 1. Portfolio Overview */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 tabular-nums">
-        <Card>
-          <CardHeader className="pb-1">
-            <CardDescription>
-              {summary.hasEstimatedPortfolioValue
-                ? "Estimated Current Value"
-                : "Total Portfolio Value"}
-            </CardDescription>
-            <CardTitle className="text-2xl font-bold text-[var(--credit)]">
-              {formatINR(
-                summary.hasEstimatedPortfolioValue
-                  ? summary.totalEstimatedPortfolioValue
-                  : summary.totalPortfolioValue
+      {/* 1. Headline Portfolio Value */}
+      <div className="rounded-[12px] bg-[var(--surface)] p-6 space-y-5">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <p className="text-[13px] font-medium text-[var(--text-secondary)] m-0">Portfolio value</p>
+            <div className="mt-1.5 flex items-baseline gap-2">
+              <Money
+                value={
+                  summary.hasEstimatedPortfolioValue
+                    ? summary.totalEstimatedPortfolioValue
+                    : summary.totalPortfolioValue
+                }
+                className="text-3xl sm:text-4xl font-semibold tracking-tight"
+              />
+              {summary.hasEstimatedPortfolioValue && (
+                <span className="text-xs text-[var(--muted)]">est.</span>
               )}
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="text-xs text-[var(--muted)]">
-            {summary.hasEstimatedPortfolioValue
-              ? `Confirmed: ${formatINR(summary.totalPortfolioValue)} · ${summary.pendingValuationCount} awaiting update`
-              : `${summary.activeCount} active · Last valued ${summary.latestValuationDateStr ?? "—"}`}
-          </CardContent>
-        </Card>
+            </div>
+          </div>
+          {summary.unrealisedGainLoss !== null && (
+            <div className="text-right">
+              <span className="text-xs text-[var(--muted)] block">Unrealised gain / loss</span>
+              <Money
+                value={summary.unrealisedGainLoss}
+                signed
+                tone="auto"
+                className="text-lg font-semibold"
+              />
+              {summary.absoluteReturnPct !== null && (
+                <span className="text-xs text-[var(--muted)] ml-1.5 tabular-nums">
+                  ({Number(summary.absoluteReturnPct) >= 0 ? "+" : ""}
+                  {summary.absoluteReturnPct}%)
+                </span>
+              )}
+            </div>
+          )}
+        </div>
 
-        <Card>
-          <CardHeader className="pb-1">
-            <CardDescription>Total Current Cost Basis</CardDescription>
-            <CardTitle className="text-2xl font-bold">{formatINR(summary.totalKnownCostBasis)}</CardTitle>
-          </CardHeader>
-          <CardContent className="text-xs text-[var(--muted)]">
-            {summary.missingCostBasisCount > 0
-              ? `${summary.missingCostBasisCount} holding(s) missing cost basis`
-              : `Withdrawals (period): ${formatINR(summary.totalWithdrawalsInPeriod)}`}
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader className="pb-1">
-            <CardDescription>Unrealised Gain / Loss</CardDescription>
-            <CardTitle
-              className={`text-2xl font-bold ${
-                summary.unrealisedGainLoss === null
-                  ? ""
-                  : gainIsNeg
-                    ? "text-[var(--debit)]"
-                    : "text-[var(--credit)]"
-              }`}
-            >
-              {summary.unrealisedGainLoss !== null
-                ? formatINR(summary.unrealisedGainLoss, { signed: true })
-                : "Unavailable"}
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="text-xs text-[var(--muted)]">
-            {summary.absoluteReturnPct !== null
-              ? `Absolute return: ${Number(summary.absoluteReturnPct) >= 0 ? "+" : ""}${summary.absoluteReturnPct}%`
-              : "Add cost basis to compute return %"}
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader className="pb-1">
-            <CardDescription>Monthly Value Change</CardDescription>
-            <CardTitle
-              className={`text-2xl font-bold ${moChangeIsNeg ? "text-[var(--debit)]" : "text-[var(--credit)]"}`}
-            >
-              {formatINR(summary.monthlyValueChange, { signed: true })}
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="text-xs text-[var(--muted)]">
-            {summary.pendingValuationCount > 0
-              ? `${summary.pendingValuationCount} holding(s) pending valuation`
-              : "All active holdings up-to-date"}
-          </CardContent>
-        </Card>
+        <div className="pt-4 border-t border-[var(--border)] flex flex-wrap items-center gap-x-8 gap-y-2 text-sm">
+          <div className="flex items-baseline gap-2">
+            <span className="text-[13px] text-[var(--muted)]">Cost basis</span>
+            <Money value={summary.totalKnownCostBasis} className="font-medium" />
+          </div>
+          <div className="flex items-baseline gap-2">
+            <span className="text-[13px] text-[var(--muted)]">Monthly change</span>
+            <Money value={summary.monthlyValueChange} signed tone="auto" className="font-medium" />
+          </div>
+          <span className="text-xs text-[var(--muted)]">
+            {summary.activeCount} active · Valued {summary.latestValuationDateStr ?? "—"}
+          </span>
+        </div>
       </div>
 
       {/* 2. Register / Edit Individual Investment */}
@@ -252,9 +174,6 @@ export default async function InvestmentsPage({
             <Plus className="h-4 w-4 text-[var(--primary)]" />
             {editingInv ? `Edit Investment: ${editingInv.name}` : "Register Individual Investment"}
           </CardTitle>
-          <CardDescription>
-            Creates the holding and its initial market valuation atomically without creating a bank transaction.
-          </CardDescription>
         </CardHeader>
         <CardContent>
           <form action={saveInvestmentAction} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">
@@ -321,29 +240,35 @@ export default async function InvestmentsPage({
               Update market values or inspect historical valuations per holding.
             </CardDescription>
           </div>
-          <form method="GET" action="/investments" className="grid grid-cols-1 sm:flex sm:flex-wrap items-center gap-2 w-full sm:w-auto">
-            <select name="invType" defaultValue={query.invType ?? ""} className="sm:w-auto">
+          <form
+            method="GET"
+            action="/investments"
+            className="grid grid-cols-2 sm:grid-cols-4 items-center gap-2 w-full lg:w-auto lg:min-w-[560px]"
+          >
+            <select name="invType" defaultValue={query.invType ?? ""}>
               <option value="">All types</option>
               {Object.entries(INVESTMENT_TYPE_LABELS).map(([val, label]) => (
                 <option key={val} value={val}>{label}</option>
               ))}
             </select>
-            <select name="invStatus" defaultValue={query.invStatus ?? ""} className="sm:w-auto">
+            <select name="invStatus" defaultValue={query.invStatus ?? ""}>
               <option value="">All statuses</option>
               <option value="ACTIVE">Active</option>
               <option value="CLOSED">Closed</option>
               <option value="ARCHIVED">Archived</option>
             </select>
-            <select name="valStatus" defaultValue={query.valStatus ?? ""} className="sm:w-auto">
+            <select name="valStatus" defaultValue={query.valStatus ?? ""}>
               <option value="">All valuations</option>
               <option value="STALE">Needs update / new SIP</option>
             </select>
-            <Button type="submit" variant="secondary">Filter</Button>
-            {(query.invType || query.invStatus || query.valStatus) && (
-              <Button asChild variant="ghost">
-                <Link href="/investments">Reset</Link>
-              </Button>
-            )}
+            <div className="flex items-center gap-1.5">
+              <Button type="submit" variant="secondary" className="flex-1">Filter</Button>
+              {(query.invType || query.invStatus || query.valStatus) && (
+                <Button asChild variant="ghost" size="sm">
+                  <Link href="/investments">Reset</Link>
+                </Button>
+              )}
+            </div>
           </form>
         </CardHeader>
         <CardContent>
@@ -368,23 +293,22 @@ export default async function InvestmentsPage({
                           <Link href={`/investments/${inv.id}`} className="text-sm font-semibold hover:text-[var(--primary)] no-underline">
                             {inv.name}
                           </Link>
-                          <Badge tone="neutral">{INVESTMENT_TYPE_LABELS[inv.investmentType]}</Badge>
-                          <Badge tone={inv.status === "ACTIVE" ? "credit" : "neutral"}>{inv.status}</Badge>
-                          <Badge
-                            tone={
-                              inv.valuationStatus === "CURRENT"
-                                ? "credit"
-                                : inv.valuationStatus === "UPDATE_REQUIRED" ||
-                                    inv.valuationStatus === "ALLOTMENT_PENDING" ||
-                                    inv.valuationStatus === "ESTIMATED"
+                          {inv.status !== "ACTIVE" && <Badge tone="neutral">{inv.status}</Badge>}
+                          {inv.valuationStatus !== "CURRENT" && inv.valuationStatus !== "ESTIMATED" && (
+                            <Badge
+                              tone={
+                                inv.valuationStatus === "UPDATE_REQUIRED" ||
+                                inv.valuationStatus === "ALLOTMENT_PENDING"
                                   ? "delta"
                                   : "debit"
-                            }
-                          >
-                            {inv.valuationStatus.replace("_", " ")}
-                          </Badge>
+                              }
+                            >
+                              {inv.valuationStatus.replace("_", " ")}
+                            </Badge>
+                          )}
                         </div>
                         <span className="text-[var(--muted)] block mt-0.5 tabular-nums">
+                          {INVESTMENT_TYPE_LABELS[inv.investmentType]} ·{" "}
                           {inv.institution ? `${inv.institution} · ` : ""}
                           Valued {inv.latestValuationDateStr ?? "—"}
                           {inv.currentCostBasis ? ` · Cost ${formatINR(inv.currentCostBasis)}` : " · No cost basis"}
@@ -405,14 +329,12 @@ export default async function InvestmentsPage({
                         )}
                       </div>
                       <div className="text-right tabular-nums shrink-0">
-                        <strong className="text-base block">
-                          {formatINR(inv.isEstimatedValuation ? inv.estimatedMarketValue : inv.latestMarketValue)}
+                        <strong className="text-base inline-flex items-baseline gap-1">
+                          <span>{formatINR(inv.isEstimatedValuation ? inv.estimatedMarketValue : inv.latestMarketValue)}</span>
+                          {inv.isEstimatedValuation && (
+                            <span className="text-[11px] font-normal text-[var(--muted)]">est.</span>
+                          )}
                         </strong>
-                        {inv.isEstimatedValuation && (
-                          <span className="text-[11px] text-[var(--muted)] block">
-                            Est. (Confirmed {formatINR(inv.latestMarketValue)})
-                          </span>
-                        )}
                         {inv.unrealisedGainLoss !== null && (
                           <span className={isNeg ? "text-[var(--debit)]" : "text-[var(--credit)]"}>
                             {formatINR(inv.unrealisedGainLoss, { signed: true })}
@@ -500,8 +422,8 @@ export default async function InvestmentsPage({
           <Card className="lg:col-span-2">
             <CardHeader className="flex flex-row items-center justify-between gap-2 flex-wrap">
               <div>
-                <CardTitle>Portfolio Value History</CardTitle>
-                <CardDescription>Monthly market value vs. known cost basis</CardDescription>
+                <CardTitle>Portfolio value</CardTitle>
+                <CardDescription>Market value vs. cost basis</CardDescription>
               </div>
               <div className="flex items-center gap-1.5">
                 {(
@@ -530,8 +452,8 @@ export default async function InvestmentsPage({
 
           <Card>
             <CardHeader>
-              <CardTitle>Allocation by Type</CardTitle>
-              <CardDescription>Current owned holdings</CardDescription>
+              <CardTitle>Allocation</CardTitle>
+              <CardDescription>By investment type</CardDescription>
             </CardHeader>
             <CardContent>
               {portfolio.allocationByType.length === 0 ? (
@@ -544,7 +466,33 @@ export default async function InvestmentsPage({
         </div>
       )}
 
-      {/* 5. Preserved SIP Commitments & Contributions */}
+      {/* 5. Preserved SIP Commitments */}
+    </div>
+  )
+}
+
+async function InvestmentsSipSection({
+  userId,
+  timezone,
+}: {
+  userId: string
+  timezone: string
+}) {
+  const todayStr = localToday(timezone)
+  await catchUpUserRecurringSchedules(userId, timezone)
+  const sipOccurrences = await db.paymentOccurrence.findMany({
+    where: {
+      userId,
+      status: "PENDING",
+      category: { requiresFundName: true },
+      recurringPayment: { status: "ACTIVE" },
+    },
+    orderBy: [{ dueDate: "asc" }, { id: "asc" }],
+    take: 20,
+    include: { account: { select: { name: true } } },
+  })
+
+  return (
       <Card>
         <CardHeader className="flex flex-row items-center justify-between">
           <div>
@@ -568,15 +516,15 @@ export default async function InvestmentsPage({
                 return (
                   <li key={occ.id} className="py-2 flex items-center justify-between gap-2">
                     <div>
-                      <span className="font-semibold">{occ.fundName || occ.paymentName}</span>
+                      <div className="flex items-center gap-2">
+                        <span className="font-semibold">{occ.fundName || occ.paymentName}</span>
+                        {isOverdue && <Badge tone="debit">OVERDUE</Badge>}
+                      </div>
                       <span className="text-[var(--muted)] block">
-                        Due {dueStr} · {occ.account.name}
+                        {formatShortDueDate(dueStr)}
                       </span>
                     </div>
                     <div className="flex items-center gap-2">
-                      <Badge tone={isOverdue ? "debit" : dueStr === todayStr ? "delta" : "primary"}>
-                        {isOverdue ? "Overdue" : dueStr === todayStr ? "Due Today" : "Upcoming"}
-                      </Badge>
                       <strong className="tabular-nums">{formatINR(occ.expectedAmount)}</strong>
                       <Button asChild variant="secondary" size="sm">
                         <Link href="/recurring">Confirm</Link>
@@ -589,7 +537,71 @@ export default async function InvestmentsPage({
           )}
         </CardContent>
       </Card>
+  )
+}
 
+async function InvestmentsContributionsSection({
+  userId,
+  timezone,
+  query,
+}: {
+  userId: string
+  timezone: string
+  query: Record<string, string | undefined>
+}) {
+  const todayStr = localToday(timezone)
+  const filterParams: Record<string, string> = {}
+  for (const k of ["fund", "account", "startDate", "endDate"]) {
+    if (query[k]) filterParams[k] = query[k]!
+  }
+
+  const [accounts, investmentCategories, distinctFunds, historyPage, allInvestments] =
+    await Promise.all([
+      db.financialAccount.findMany({
+        where: { userId, archivedAt: null },
+        orderBy: { name: "asc" },
+      }),
+      db.category.findMany({
+        where: { userId, archivedAt: null, requiresFundName: true },
+        orderBy: { name: "asc" },
+        include: { subcategories: { where: { archivedAt: null }, orderBy: { name: "asc" } } },
+      }),
+      db.transaction.findMany({
+        where: {
+          userId,
+          voidedAt: null,
+          fundName: { not: null },
+          category: { requiresFundName: true },
+        },
+        distinct: ["fundName"],
+        select: { fundName: true },
+        orderBy: { fundName: "asc" },
+      }),
+      queryTransactionsPage({
+        userId,
+        timezone,
+        type: "DEBIT",
+        onlyInvestments: true,
+        fundName: query.fund || undefined,
+        accountId: query.account || undefined,
+        startDate: query.startDate || undefined,
+        endDate: query.endDate || undefined,
+        cursor: query.cursor || null,
+        limit: 20,
+      }),
+      db.investment.findMany({
+        where: { userId },
+        orderBy: { name: "asc" },
+        select: { id: true, name: true, status: true },
+      }),
+    ])
+
+  const ready =
+    accounts.length > 0 && investmentCategories.some(c => c.subcategories.length > 0)
+  const activeInvestments = allInvestments.filter(i => i.status === "ACTIVE")
+
+  return (
+    <div className="space-y-6">
       <Card>
         <CardHeader>
           <CardTitle>Log Manual Investment Contribution</CardTitle>
@@ -754,7 +766,7 @@ export default async function InvestmentsPage({
                   {historyPage.items.map(row => (
                     <tr key={row.id}>
                       <td className="py-2.5 pr-2 tabular-nums">
-                        {formatLocalDate(row.transactionDate, ctx.timezone)}
+                        {formatLocalDate(row.transactionDate, timezone)}
                       </td>
                       <td className="py-2.5 px-2 font-medium">{row.fundName}</td>
                       <td className="py-2.5 px-2 text-[var(--muted)]">{row.subcategory.name}</td>
@@ -764,13 +776,13 @@ export default async function InvestmentsPage({
                           <input type="hidden" name="transactionId" value={row.id} />
                           <select name="investmentId" defaultValue={row.investmentId ?? ""} className="h-7 text-[11px] max-w-[150px]">
                             <option value="">Unlinked</option>
-                            {portfolio.items.map(i => (
+                            {allInvestments.map(i => (
                               <option key={i.id} value={i.id}>{i.name}</option>
                             ))}
                           </select>
-                          <label className="inline-flex items-center gap-1 text-[10px] text-[var(--muted)] cursor-pointer" title="Check to also add this historical amount to investment cost basis">
-                            <input type="checkbox" name="applyCostBasisAdjustment" className="min-h-0 h-3 w-3" />
-                            +Cost basis
+                          <label className="inline-flex items-center gap-1 text-[10px] text-[var(--muted)] cursor-pointer" title="Uncheck if this amount is already included in the holding's invested amount">
+                            <input type="checkbox" name="applyCostBasisAdjustment" defaultChecked className="min-h-0 h-3 w-3" />
+                            Add to invested amount
                           </label>
                           <Button type="submit" size="sm" variant="ghost">Link</Button>
                         </form>
@@ -801,6 +813,59 @@ export default async function InvestmentsPage({
           )}
         </CardContent>
       </Card>
+    </div>
+  )
+}
+
+export default async function InvestmentsPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | undefined>>
+}) {
+  const ctx = await requireAuthenticatedContext()
+  const query = await searchParams
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title="Investments"
+        subtitle="Track holdings, market valuations, and SIP contributions."
+        actions={
+          <>
+            <Suspense fallback={null}>
+              <MonthlyValuationHeaderTrigger userId={ctx.userId} timezone={ctx.timezone} />
+            </Suspense>
+            <Button asChild variant="secondary" size="sm">
+              <a href="https://www.mfcentral.com/" target="_blank" rel="noreferrer">
+                Open MFCentral
+                <ExternalLink className="h-3.5 w-3.5" />
+              </a>
+            </Button>
+          </>
+        }
+      />
+
+      <StatusBanner saved={query.saved} error={query.error} />
+
+      <Suspense
+        fallback={
+          <div className="space-y-6">
+            <MetricGridSkeleton count={4} />
+            <FormCardSkeleton fields={4} />
+            <ChartCardSkeleton />
+          </div>
+        }
+      >
+        <InvestmentsPortfolioSection userId={ctx.userId} timezone={ctx.timezone} query={query} />
+      </Suspense>
+
+      <Suspense fallback={<ListCardSkeleton rows={3} />}>
+        <InvestmentsSipSection userId={ctx.userId} timezone={ctx.timezone} />
+      </Suspense>
+
+      <Suspense fallback={<ListCardSkeleton rows={5} />}>
+        <InvestmentsContributionsSection userId={ctx.userId} timezone={ctx.timezone} query={query} />
+      </Suspense>
     </div>
   )
 }
