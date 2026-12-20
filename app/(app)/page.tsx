@@ -140,6 +140,7 @@ async function HeroNetWorthSection({
           <div className="mt-1.5 flex items-baseline gap-2">
             <Money
               value={nwDash.current.netWorth}
+              odometer
               className="text-3xl sm:text-4xl font-semibold tracking-tight"
             />
             {isEstimated && (
@@ -158,7 +159,7 @@ async function HeroNetWorthSection({
       <div className="pt-4 border-t border-[var(--border)] flex flex-wrap items-center gap-x-8 gap-y-3 text-sm">
         <div className="flex items-baseline gap-2">
           <span className="text-[13px] text-[var(--muted)]">Cash balance</span>
-          <Money value={accountTotals.totalLiquidBalance} className="font-medium" />
+          <Money value={accountTotals.totalLiquidBalance} odometer className="font-medium" />
           <Link
             href="/accounts"
             className="text-xs text-[var(--muted)] hover:text-[var(--text)] no-underline ml-1"
@@ -221,6 +222,7 @@ async function PeriodSummaryRow({
           <Money
             value={cashFlow.totalCredits}
             tone="credit"
+            odometer
             className="text-2xl font-semibold mt-1 block"
           />
         </div>
@@ -229,6 +231,7 @@ async function PeriodSummaryRow({
           <Money
             value={cashFlow.totalDebits}
             tone="debit"
+            odometer
             className="text-2xl font-semibold mt-1 block"
           />
         </div>
@@ -238,6 +241,7 @@ async function PeriodSummaryRow({
             value={cashFlow.cashFlowDelta}
             signed
             tone="auto"
+            odometer
             className="text-2xl font-semibold mt-1 block"
           />
         </div>

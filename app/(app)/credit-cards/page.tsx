@@ -83,6 +83,7 @@ async function CreditCardsContent({
           <Money
             value={ccData.totalOutstanding}
             tone={Number(ccData.totalOutstanding) > 0 ? "debit" : "neutral"}
+            odometer
             className="text-3xl sm:text-4xl font-semibold tracking-tight mt-1.5 block"
           />
         </div>

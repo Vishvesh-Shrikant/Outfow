@@ -126,6 +126,7 @@ async function InvestmentsPortfolioSection({
                     ? summary.totalEstimatedPortfolioValue
                     : summary.totalPortfolioValue
                 }
+                odometer
                 className="text-3xl sm:text-4xl font-semibold tracking-tight"
               />
               {summary.hasEstimatedPortfolioValue && (

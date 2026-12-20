@@ -91,6 +91,7 @@ async function NetWorthOverviewSection({
             <div className="mt-1.5 flex items-baseline gap-2">
               <Money
                 value={current.netWorth}
+                odometer
                 className="text-3xl sm:text-4xl font-semibold tracking-tight"
               />
               {current.completenessStatus !== "COMPLETE" && (
@@ -117,13 +118,14 @@ async function NetWorthOverviewSection({
         <div className="pt-4 border-t border-[var(--border)] flex flex-wrap items-center gap-x-8 gap-y-2 text-sm">
           <div className="flex items-baseline gap-2">
             <span className="text-[13px] text-[var(--muted)]">Assets</span>
-            <Money value={current.totalAssets} tone="credit" className="font-medium" />
+            <Money value={current.totalAssets} tone="credit" odometer className="font-medium" />
           </div>
           <div className="flex items-baseline gap-2">
             <span className="text-[13px] text-[var(--muted)]">Liabilities</span>
             <Money
               value={current.totalLiabilities}
               tone={Number(current.totalLiabilities) > 0 ? "debit" : "neutral"}
+              odometer
               className="font-medium"
             />
           </div>
