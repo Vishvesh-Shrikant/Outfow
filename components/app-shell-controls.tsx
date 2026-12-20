@@ -1,8 +1,8 @@
 "use client"
 
 import Link from "next/link"
-import { usePathname } from "next/navigation"
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
+import { usePathname, useRouter } from "next/navigation"
+import { startTransition, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 import {
   CalendarClock,
   CreditCard,
@@ -46,9 +46,7 @@ export function OfflineBanner() {
       className="bg-[var(--debit-bg)] border-b border-[var(--debit)]/40 text-[var(--debit)] px-4 py-2 text-xs font-medium flex items-center justify-center gap-2"
     >
       <WifiOff className="h-3.5 w-3.5 shrink-0" />
-      <span>
-        Offline mode — financial mutations require an active internet connection so records are saved safely.
-      </span>
+      <span>You&apos;re offline. Reconnect to save changes.</span>
     </div>
   )
 }
@@ -107,17 +105,36 @@ const NAV_ICONS = {
 
 export type NavIconKey = keyof typeof NAV_ICONS
 
+export interface SubNavItem {
+  href: string
+  label: string
+}
+
 export interface PrimaryNavItem {
   href: string
   label: string
   iconKey: NavIconKey
+  subItems?: SubNavItem[]
+}
+
+function matchesItem(pathname: string, item: PrimaryNavItem): boolean {
+  if (item.href === "/") return pathname === "/"
+  if (pathname === item.href || pathname.startsWith(`${item.href}/`)) return true
+  if (item.subItems) {
+    return item.subItems.some(
+      sub => pathname === sub.href || pathname.startsWith(`${sub.href}/`)
+    )
+  }
+  return false
 }
 
 export function PrimaryNav({ items }: { items: PrimaryNavItem[] }) {
   const pathname = usePathname()
+  const router = useRouter()
   const [optimisticHref, setOptimisticHref] = useState<string | null>(null)
   const navRef = useRef<HTMLElement | null>(null)
   const itemRefs = useRef<Record<string, HTMLAnchorElement | null>>({})
+  const visitedAtRef = useRef<Map<string, number>>(new Map())
   const [pill, setPill] = useState<{
     left: number
     top: number
@@ -128,12 +145,20 @@ export function PrimaryNav({ items }: { items: PrimaryNavItem[] }) {
 
   useEffect(() => {
     setOptimisticHref(null)
-  }, [pathname])
+    const now = Date.now()
+    const lastVisited = visitedAtRef.current.get(pathname)
+    visitedAtRef.current.set(pathname, now)
+    // When returning to a cached tab after >10s, refresh silently in the background
+    if (lastVisited !== undefined && now - lastVisited > 10_000) {
+      startTransition(() => {
+        router.refresh()
+      })
+    }
+  }, [pathname, router])
 
   const activeHref =
     optimisticHref ??
-    items.find(item => pathname === item.href || (item.href !== "/" && pathname.startsWith(item.href)))
-      ?.href ??
+    items.find(item => matchesItem(pathname, item))?.href ??
     "/"
 
   const measureActive = useCallback(
@@ -192,6 +217,8 @@ export function PrimaryNav({ items }: { items: PrimaryNavItem[] }) {
               itemRefs.current[item.href] = el
             }}
             href={item.href}
+            onMouseEnter={() => router.prefetch(item.href)}
+            onFocus={() => router.prefetch(item.href)}
             onClick={() => setOptimisticHref(item.href)}
             aria-current={active ? "page" : undefined}
             className={cn(
@@ -207,6 +234,44 @@ export function PrimaryNav({ items }: { items: PrimaryNavItem[] }) {
         )
       })}
     </nav>
+  )
+}
+
+export function SectionSubNav({ items }: { items: PrimaryNavItem[] }) {
+  const pathname = usePathname()
+  const router = useRouter()
+  const activeGroup = items.find(item => matchesItem(pathname, item))
+  const subItems = activeGroup?.subItems
+
+  if (!subItems || subItems.length === 0) return null
+
+  return (
+    <div
+      role="navigation"
+      aria-label={`${activeGroup.label} sections`}
+      className="mb-5 flex items-center gap-1 border-b border-[var(--border)]"
+    >
+      {subItems.map(sub => {
+        const active = pathname === sub.href || pathname.startsWith(`${sub.href}/`)
+        return (
+          <Link
+            key={sub.href}
+            href={sub.href}
+            onMouseEnter={() => router.prefetch(sub.href)}
+            onFocus={() => router.prefetch(sub.href)}
+            aria-current={active ? "page" : undefined}
+            className={cn(
+              "relative -mb-px px-3.5 py-2 text-sm font-medium no-underline border-b-2 transition-colors",
+              active
+                ? "border-[var(--primary)] text-[var(--text)]"
+                : "border-transparent text-[var(--muted)] hover:text-[var(--text)] hover:border-[var(--border)]"
+            )}
+          >
+            {sub.label}
+          </Link>
+        )
+      })}
+    </div>
   )
 }
 

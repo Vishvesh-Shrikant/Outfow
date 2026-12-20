@@ -1,3 +1,4 @@
+import { Suspense } from "react"
 import Link from "next/link"
 import { ArrowLeftRight, Download, Edit3, History } from "lucide-react"
 import { saveTransaction, saveTransferAction } from "@/app/actions"
@@ -5,50 +6,50 @@ import { IdempotencyInput } from "@/components/idempotency-input"
 import { StatusBanner } from "@/components/status-banner"
 import { TransactionsLedgerClient } from "@/components/transactions-ledger-client"
 import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/primitives"
+import { FormCardSkeleton, LedgerTableSkeleton } from "@/components/ui/skeletons"
 import { db } from "@/lib/db"
 import { requireAuthenticatedContext } from "@/lib/services/auth.service"
+import { ensureReturnsAndRefundsCategory } from "@/lib/services/categories.service"
 import { getTransactionWithAuditTrail } from "@/lib/services/transactions.service"
 import { formatLocalDate, localToday } from "@/lib/timezone"
 import { formatINR } from "@/lib/utils"
 
-export default async function TransactionsPage({
-  searchParams,
+async function TransactionsWorkspace({
+  userId,
+  timezone,
+  query,
 }: {
-  searchParams: Promise<Record<string, string | undefined>>
+  userId: string
+  timezone: string
+  query: Record<string, string | undefined>
 }) {
-  const ctx = await requireAuthenticatedContext()
-  const query = await searchParams
-  const todayStr = localToday(ctx.timezone)
+  const todayStr = localToday(timezone)
+  await ensureReturnsAndRefundsCategory(userId)
 
-  const [accounts, categories] = await Promise.all([
-    db.financialAccount.findMany({ where: { userId: ctx.userId }, orderBy: { name: "asc" } }),
+  const [accounts, categories, editing, editingTransfer, inspected] = await Promise.all([
+    db.financialAccount.findMany({ where: { userId }, orderBy: { name: "asc" } }),
     db.category.findMany({
-      where: { userId: ctx.userId },
+      where: { userId },
       orderBy: { name: "asc" },
       include: { subcategories: { orderBy: { name: "asc" } } },
     }),
+    query.edit
+      ? db.transaction.findFirst({
+          where: { userId, id: query.edit, voidedAt: null, source: { notIn: ["TRANSFER", "RECONCILIATION_ADJUSTMENT"] } },
+        })
+      : Promise.resolve(null),
+    query.editTransfer
+      ? db.transfer.findFirst({
+          where: { userId, id: query.editTransfer, voidedAt: null },
+        })
+      : Promise.resolve(null),
+    query.inspect ? getTransactionWithAuditTrail(userId, query.inspect) : Promise.resolve(null),
   ])
 
   const activeAccounts = accounts.filter(a => !a.archivedAt)
   const activeCategories = categories.filter(c => !c.archivedAt)
   const canCreate =
     activeAccounts.length > 0 && activeCategories.some(c => c.subcategories.some(s => !s.archivedAt))
-
-  const editing = query.edit
-    ? await db.transaction.findFirst({
-        where: { userId: ctx.userId, id: query.edit, voidedAt: null, source: { notIn: ["TRANSFER", "RECONCILIATION_ADJUSTMENT"] } },
-      })
-    : null
-
-  const editingTransfer = query.editTransfer
-    ? await db.transfer.findFirst({
-        where: { userId: ctx.userId, id: query.editTransfer, voidedAt: null },
-      })
-    : null
-
-  const inspected = query.inspect
-    ? await getTransactionWithAuditTrail(ctx.userId, query.inspect)
-    : null
 
   const initialFilters = {
     q: query.q ?? "",
@@ -75,23 +76,7 @@ export default async function TransactionsPage({
   }
 
   return (
-    <div className="space-y-6">
-        <div className="flex flex-wrap items-end justify-between gap-4">
-          <div>
-            <h1 className="text-2xl font-bold tracking-tight">Transactions &amp; Audit Ledger</h1>
-            <p className="text-sm text-[var(--muted)] mt-1">
-              Record manual debits and credits, filter across dimensions, inspect versioned audit history, and void erroneous entries safely.
-            </p>
-          </div>
-          <Button asChild variant="secondary" size="sm">
-            <a href="/api/export" download>
-              <Download className="h-3.5 w-3.5" />
-              Export CSV
-            </a>
-          </Button>
-        </div>
-
-        <StatusBanner saved={query.saved} error={query.error} />
+    <>
 
         {inspected && (
           <Card className="border-[var(--primary)]/50">
@@ -106,7 +91,7 @@ export default async function TransactionsPage({
                   <Badge tone="neutral">v{inspected.version}</Badge>
                 </div>
                 <CardDescription className="mt-1">
-                  {formatLocalDate(inspected.transactionDate, ctx.timezone)} · {inspected.account.name} ·{" "}
+                  {formatLocalDate(inspected.transactionDate, timezone)} · {inspected.account.name} ·{" "}
                   {inspected.category.name} / {inspected.subcategory.name} ·{" "}
                   {formatINR(inspected.amount)}
                   {inspected.fundName ? ` · Fund: ${inspected.fundName}` : ""}
@@ -124,7 +109,7 @@ export default async function TransactionsPage({
             <CardContent className="space-y-3">
               {inspected.voidedAt && (
                 <p className="text-xs text-[var(--debit)] m-0">
-                  Voided on {formatLocalDate(inspected.voidedAt, ctx.timezone)} — Reason: {inspected.voidReason || "—"}
+                  Voided on {formatLocalDate(inspected.voidedAt, timezone)} — Reason: {inspected.voidReason || "—"}
                 </p>
               )}
               <div className="space-y-2">
@@ -153,7 +138,7 @@ export default async function TransactionsPage({
                         </div>
                         <span className="text-[var(--muted)]">
                           {new Intl.DateTimeFormat("en-IN", {
-                            timeZone: ctx.timezone,
+                            timeZone: timezone,
                             dateStyle: "medium",
                             timeStyle: "short",
                           }).format(audit.createdAt)}
@@ -176,7 +161,7 @@ export default async function TransactionsPage({
           <CardHeader>
             <CardTitle>{editing ? "Edit Transaction" : "Record Transaction"}</CardTitle>
             <CardDescription>
-              Every mutation updates your monthly summaries and writes an immutable audit snapshot inside one atomic transaction. For credit card purchases, choose <strong>Debit</strong> and select the credit card account.
+              For credit card purchases, choose Debit and select the card.
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -257,7 +242,7 @@ export default async function TransactionsPage({
                     type="date"
                     required
                     defaultValue={
-                      editing ? formatLocalDate(editing.transactionDate, ctx.timezone) : todayStr
+                      editing ? formatLocalDate(editing.transactionDate, timezone) : todayStr
                     }
                   />
                 </label>
@@ -315,7 +300,7 @@ export default async function TransactionsPage({
                 {editingTransfer ? "Edit Internal Transfer" : "Transfer Between Accounts"}
               </CardTitle>
               <CardDescription>
-                Move money between your accounts—or repay a credit card by selecting your bank as <strong>From Account</strong> and the card as <strong>To Account</strong>—without inflating income or expenditure.
+                Move money between accounts or repay a credit card.
               </CardDescription>
             </CardHeader>
             <CardContent>
@@ -380,7 +365,7 @@ export default async function TransactionsPage({
                     type="date"
                     required
                     defaultValue={
-                      editingTransfer ? formatLocalDate(editingTransfer.transferDate, ctx.timezone) : todayStr
+                      editingTransfer ? formatLocalDate(editingTransfer.transferDate, timezone) : todayStr
                     }
                   />
                 </label>
@@ -419,6 +404,51 @@ export default async function TransactionsPage({
           }))}
           initialFilters={initialFilters}
         />
+    </>
+  )
+}
+
+export default async function TransactionsPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | undefined>>
+}) {
+  const ctx = await requireAuthenticatedContext()
+  const query = await searchParams
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight">Transactions &amp; Audit Ledger</h1>
+          <p className="text-sm text-[var(--muted)] mt-1">
+            Record debits, credits, transfers, and search your ledger.
+          </p>
+        </div>
+        <Button asChild variant="secondary" size="sm">
+          <a href="/api/export" download>
+            <Download className="h-3.5 w-3.5" />
+            Export CSV
+          </a>
+        </Button>
       </div>
+
+      <StatusBanner saved={query.saved} error={query.error} />
+
+      <Suspense
+        fallback={
+          <div className="space-y-6">
+            <FormCardSkeleton fields={4} />
+            <Card>
+              <CardContent className="pt-5">
+                <LedgerTableSkeleton rows={8} />
+              </CardContent>
+            </Card>
+          </div>
+        }
+      >
+        <TransactionsWorkspace userId={ctx.userId} timezone={ctx.timezone} query={query} />
+      </Suspense>
+    </div>
   )
 }

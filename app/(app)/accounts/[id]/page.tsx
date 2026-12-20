@@ -58,9 +58,7 @@ export default async function AccountDetailPage({
           </Link>
           <div className="flex items-center gap-2 flex-wrap">
             <h1 className="text-2xl font-bold tracking-tight">{account.name}</h1>
-            <Badge tone={account.balanceInitializedAt ? "credit" : "delta"}>
-              {account.balanceInitializedAt ? "Initialised" : "Uninitialised"}
-            </Badge>
+            {!account.balanceInitializedAt && <Badge tone="delta">Uninitialised</Badge>}
             {account.archivedAt && <Badge tone="debit">Archived</Badge>}
           </div>
           <p className="text-sm text-[var(--muted)] mt-1">
@@ -131,8 +129,8 @@ export default async function AccountDetailPage({
       {/* Balance Trend Chart */}
       <Card>
         <CardHeader>
-          <CardTitle>6-Month End-of-Month Balance Trend</CardTitle>
-          <CardDescription>Historical ledger balance at each month boundary</CardDescription>
+          <CardTitle>Balance history</CardTitle>
+          <CardDescription>End-of-month balance over the last 6 months.</CardDescription>
         </CardHeader>
         <CardContent>
           <AccountBalanceTrendChart data={trend} />
@@ -145,7 +143,7 @@ export default async function AccountDetailPage({
           <CardHeader>
             <CardTitle>Opening Balance &amp; Boundary</CardTitle>
             <CardDescription>
-              Set the verified balance immediately before your ledger tracking start date. Only transactions on or after this date contribute.
+              Set the balance before your tracking start date.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
@@ -344,9 +342,13 @@ export default async function AccountDetailPage({
                     >
                       <div className="flex items-center justify-between gap-2 flex-wrap">
                         <div className="flex items-center gap-2">
-                          <Badge tone={isOk ? "credit" : needsAction ? "delta" : "neutral"}>
-                            {r.status}
-                          </Badge>
+                          {needsAction ? (
+                            <Badge tone="delta">{r.status}</Badge>
+                          ) : (
+                            <span className="text-[var(--muted)] capitalize">
+                              {r.status.toLowerCase()}
+                            </span>
+                          )}
                           <span className="tabular-nums">
                             {formatLocalDate(r.reconciliationDate, ctx.timezone)}
                           </span>

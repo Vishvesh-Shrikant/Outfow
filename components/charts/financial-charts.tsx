@@ -18,7 +18,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts"
-import { RefreshCw } from "lucide-react"
+import { ChevronDown, ChevronRight, RefreshCw } from "lucide-react"
 import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/primitives"
 import type {
   AnalyticsPreset,
@@ -160,11 +160,8 @@ export function GroupedCashFlowChartCard({
     <Card>
       <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
         <div>
-          <CardTitle>Monthly Cash-Flow Grouped Chart</CardTitle>
-          <CardDescription>
-            Credits (green), Debits (coral), and Cash-flow Delta (yellow; negative deltas extend below ₹0).
-            {hasPartial ? " * indicates a partial calendar month." : ""}
-          </CardDescription>
+          <CardTitle>Cash flow</CardTitle>
+          {hasPartial && <CardDescription>* partial month</CardDescription>}
         </div>
         <RangeSelectorBar
           preset={preset}
@@ -258,9 +255,9 @@ export function MonthlyDeltaLineChartCard({
     <Card>
       <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
         <div>
-          <CardTitle>Monthly Cash-Flow Delta &amp; Period Average</CardTitle>
+          <CardTitle>Monthly delta</CardTitle>
           <CardDescription>
-            Actual monthly cash-flow delta vs period average reference ({formatINR(avgExact, { signed: true })}/month, including ₹0-activity months).
+            Period avg: {formatINR(avgExact, { signed: true })}/mo
           </CardDescription>
         </div>
         <RangeSelectorBar
@@ -375,10 +372,8 @@ export function CategoryOverviewChartCard({
     <Card>
       <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-2">
         <div>
-          <CardTitle>{direction === "DEBIT" ? "Debits by Category" : "Credits by Category"}</CardTitle>
-          <CardDescription>
-            Total: {formatINR(totalExact)} · Click a category row to drill into subcategories.
-          </CardDescription>
+          <CardTitle>{direction === "DEBIT" ? "Debits by category" : "Credits by category"}</CardTitle>
+          <CardDescription>Total: {formatINR(totalExact)}</CardDescription>
         </div>
         <RangeSelectorBar
           preset={preset}
@@ -429,11 +424,12 @@ export function CategoryOverviewChartCard({
               {items.map(item => {
                 const isSelected = selectedCatId === item.categoryId
                 return (
-                  <li key={item.categoryId} className="py-2">
+                  <li key={item.categoryId} className="py-1">
                     <button
                       type="button"
                       onClick={() => setSelectedCatId(isSelected ? null : item.categoryId)}
-                      className="w-full flex items-center justify-between gap-2 bg-transparent border-0 p-0 text-left cursor-pointer text-[var(--text)]"
+                      aria-expanded={isSelected}
+                      className="w-full flex items-center justify-between gap-2 bg-transparent border-0 px-2 py-1.5 -mx-2 rounded-md text-left cursor-pointer text-[var(--text)] hover:bg-[var(--hover-bg)]/60 transition-colors"
                     >
                       <span className="inline-flex items-center gap-2 font-medium">
                         <span
@@ -442,9 +438,16 @@ export function CategoryOverviewChartCard({
                           style={{ backgroundColor: item.color }}
                         />
                         {item.categoryName}
-                        <Badge tone="neutral">{item.percentage}%</Badge>
+                        <span className="text-[var(--muted)] tabular-nums">{item.percentage}%</span>
                       </span>
-                      <strong className="tabular-nums">{formatINR(item.amountExact)}</strong>
+                      <span className="inline-flex items-center gap-1.5 shrink-0">
+                        <strong className="tabular-nums">{formatINR(item.amountExact)}</strong>
+                        {isSelected ? (
+                          <ChevronDown className="h-3.5 w-3.5 text-[var(--muted)]" aria-hidden="true" />
+                        ) : (
+                          <ChevronRight className="h-3.5 w-3.5 text-[var(--muted)]" aria-hidden="true" />
+                        )}
+                      </span>
                     </button>
 
                     {isSelected && drilled && (
@@ -486,8 +489,7 @@ export function MultiCategoryTrendChart({
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Top Debit Categories Monthly Trend</CardTitle>
-        <CardDescription>Month-over-month trajectory across your highest-outflow categories.</CardDescription>
+        <CardTitle>Top spending categories</CardTitle>
       </CardHeader>
       <CardContent>
         <div className="h-64 sm:h-72 lg:h-80 w-full min-w-0">

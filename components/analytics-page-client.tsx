@@ -6,13 +6,15 @@ import {
   CategoryOverviewChartCard,
   MultiCategoryTrendChart,
 } from "@/components/charts/financial-charts"
-import { OutflowLoader } from "@/components/outflow-loader"
 import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/primitives"
+import { ChartCardSkeleton, LedgerTableSkeleton } from "@/components/ui/skeletons"
 import type {
   AnalyticsPreset,
   CategoryBreakdownItem,
 } from "@/lib/services/analytics.service"
 import { formatINR, type ComparisonMetric } from "@/lib/utils"
+
+const analyticsCache = new Map<string, CategoryAnalyticsPayload>()
 
 export interface CategoryAnalyticsPayload {
   range: {
@@ -29,6 +31,10 @@ export interface CategoryAnalyticsPayload {
 }
 
 function ComparisonDelta({ metric }: { metric: ComparisonMetric }) {
+  if (metric.note === "zero_baseline") {
+    return <span className="text-[var(--muted)]">—</span>
+  }
+
   const diffNum = Number(metric.absoluteDiff)
   const isLess = diffNum < 0
   const isMore = diffNum > 0
@@ -38,9 +44,7 @@ function ComparisonDelta({ metric }: { metric: ComparisonMetric }) {
     return (
       <span className="inline-flex items-center justify-end gap-1 text-[var(--credit)] font-medium">
         <span>↓ {formatINR(Math.abs(diffNum))}</span>
-        <span className="text-[11px]">
-          {pctNum !== null ? `(↓ ${pctNum.toFixed(1)}%)` : "(₹0 base)"}
-        </span>
+        {pctNum !== null && <span className="text-[11px]">(↓ {pctNum.toFixed(1)}%)</span>}
       </span>
     )
   }
@@ -49,9 +53,7 @@ function ComparisonDelta({ metric }: { metric: ComparisonMetric }) {
     return (
       <span className="inline-flex items-center justify-end gap-1 text-[var(--debit)] font-medium">
         <span>↑ {formatINR(diffNum)}</span>
-        <span className="text-[11px]">
-          {pctNum !== null ? `(↑ ${pctNum.toFixed(1)}%)` : "(₹0 base)"}
-        </span>
+        {pctNum !== null && <span className="text-[11px]">(↑ {pctNum.toFixed(1)}%)</span>}
       </span>
     )
   }
@@ -59,7 +61,7 @@ function ComparisonDelta({ metric }: { metric: ComparisonMetric }) {
   return (
     <span className="inline-flex items-center justify-end gap-1 text-[var(--muted)]">
       <span>{formatINR(0)}</span>
-      <span className="text-[11px]">{pctNum !== null ? "(0.0%)" : "(₹0 base)"}</span>
+      {pctNum !== null && <span className="text-[11px]">(0.0%)</span>}
     </span>
   )
 }
@@ -92,19 +94,27 @@ export function AnalyticsPageClient({
   const fetchAnalytics = useCallback(
     async (nextPreset: AnalyticsPreset, nextStart: string, nextEnd: string, nextAccountId: string) => {
       if (nextPreset === "CUSTOM" && (!nextStart || !nextEnd)) return
-      setLoading(true)
+      const qs = new URLSearchParams({ scope: "categories", preset: nextPreset })
+      if (nextPreset === "CUSTOM") {
+        qs.set("startDate", nextStart)
+        qs.set("endDate", nextEnd)
+      }
+      if (nextAccountId) qs.set("accountId", nextAccountId)
+      const cacheKey = qs.toString()
+
+      const cached = analyticsCache.get(cacheKey)
+      if (cached) {
+        setRange(cached.range)
+        setAnalytics(cached.data)
+      } else {
+        setLoading(true)
+      }
       setError(null)
       try {
-        const qs = new URLSearchParams({ scope: "categories", preset: nextPreset })
-        if (nextPreset === "CUSTOM") {
-          qs.set("startDate", nextStart)
-          qs.set("endDate", nextEnd)
-        }
-        if (nextAccountId) qs.set("accountId", nextAccountId)
-
-        const res = await fetch(`/api/analytics?${qs.toString()}`, { cache: "no-store" })
+        const res = await fetch(`/api/analytics?${cacheKey}`, { cache: "no-store" })
         if (!res.ok) throw new Error("Failed to refresh analytics.")
         const json = (await res.json()) as CategoryAnalyticsPayload
+        analyticsCache.set(cacheKey, json)
         setRange(json.range)
         setAnalytics(json.data)
 
@@ -117,7 +127,9 @@ export function AnalyticsPageClient({
         if (nextAccountId) urlParams.set("account", nextAccountId)
         window.history.replaceState(null, "", `/analytics?${urlParams.toString()}`)
       } catch (err) {
-        setError(err instanceof Error ? err.message : "Failed to load analytics.")
+        if (!cached) {
+          setError(err instanceof Error ? err.message : "Failed to load analytics.")
+        }
       } finally {
         setLoading(false)
       }
@@ -147,7 +159,7 @@ export function AnalyticsPageClient({
             Category &amp; Subcategory Analytics
           </h1>
           <p className="text-sm text-[var(--muted)] mt-1">
-            Distribution, multi-category trajectories, subcategory drill-down, and previous-month / previous 3-completed-month comparisons.
+            Category breakdown, trends, and month-over-month comparisons.
           </p>
         </div>
 
@@ -218,7 +230,17 @@ export function AnalyticsPageClient({
       )}
 
       {loading ? (
-        <OutflowLoader compact label="Updating analytics..." />
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <ChartCardSkeleton height="h-56" />
+            <ChartCardSkeleton height="h-56" />
+          </div>
+          <Card>
+            <CardContent className="pt-5">
+              <LedgerTableSkeleton rows={6} />
+            </CardContent>
+          </Card>
+        </div>
       ) : (
         <>
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -251,9 +273,9 @@ export function AnalyticsPageClient({
 
           <Card>
             <CardHeader>
-              <CardTitle>Detailed Category Comparison &amp; Subcategory Drill-Down</CardTitle>
+              <CardTitle>Category comparison</CardTitle>
               <CardDescription>
-                Period: {range.startDateStr} to {range.endDateStr}. Current month vs previous month and previous 3 completed calendar months average. Zero baselines avoid misleading % figures.
+                {range.startDateStr} to {range.endDateStr}
               </CardDescription>
             </CardHeader>
             <CardContent>

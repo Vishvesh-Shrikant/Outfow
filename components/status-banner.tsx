@@ -26,8 +26,8 @@ const SAVED_MESSAGES: Record<string, string> = {
   "transfer-created": "Internal transfer recorded.",
   "transfer-updated": "Transfer updated.",
   "transfer-voided": "Transfer voided across both accounts.",
-  "opening-balance-saved": "Opening balance updated and ledger balance recalculated.",
-  "balances-rebuilt": "Derived account balances verified and rebuilt.",
+  "opening-balance-saved": "Opening balance updated.",
+  "balances-rebuilt": "Account balances rebuilt.",
   "reconciled": "Account balance reconciled.",
   "reconciliation-pending": "Discrepancy saved as pending for review.",
   "reconciliation-adjusted": "Balance adjustment recorded and account reconciled.",
@@ -58,9 +58,9 @@ export function StatusBanner({
 
   const errorMessage =
     error === "conflict"
-      ? "This record was modified concurrently or already exists. Please review and try again."
+      ? "This record changed elsewhere. Refresh and try again."
       : error === "duplicate"
-        ? "Duplicate submission prevented — your previous request is already processed."
+        ? "Already saved."
         : error
           ? decodeURIComponent(error)
           : null

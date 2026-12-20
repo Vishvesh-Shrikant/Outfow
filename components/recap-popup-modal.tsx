@@ -45,11 +45,11 @@ export function RecapPopupModal({
         <DialogHeader>
           <div className="flex items-center gap-2">
             <Sparkles className="h-5 w-5 text-[var(--primary)]" />
-            <DialogTitle>{monthKey} Monthly Financial Recap</DialogTitle>
-            {revision > 1 && <Badge tone="delta">Revision {revision}</Badge>}
+            <DialogTitle>{monthKey} Recap</DialogTitle>
+            {revision > 1 && <Badge tone="delta">Revised</Badge>}
           </div>
           <DialogDescription>
-            Summary of your completed {monthKey} cash flow across {snapshot.transactionCount} recorded transactions.
+            {snapshot.transactionCount} transactions in {monthKey}.
           </DialogDescription>
         </DialogHeader>
 
@@ -79,15 +79,15 @@ export function RecapPopupModal({
             <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-elevated)] p-3.5 text-xs space-y-2 tabular-nums">
               <div className="flex items-center justify-between">
                 <span className="font-semibold uppercase tracking-wide text-[var(--muted)]">
-                  Net Worth &amp; Portfolio Snapshot
+                  Net worth &amp; portfolio
                 </span>
-                <Badge tone={snapshot.netWorthSummary.completenessStatus === "COMPLETE" ? "credit" : "delta"}>
-                  {snapshot.netWorthSummary.completenessStatus}
-                </Badge>
+                {snapshot.netWorthSummary.completenessStatus !== "COMPLETE" && (
+                  <span className="text-[var(--muted)]">est.</span>
+                )}
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 <div>
-                  <span className="text-[var(--muted)] block">Closing Net Worth</span>
+                  <span className="text-[var(--muted)] block">Net worth</span>
                   <strong>{formatINR(snapshot.netWorthSummary.closingNetWorth)}</strong>
                 </div>
                 <div>

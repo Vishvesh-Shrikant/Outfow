@@ -1,5 +1,5 @@
-import { OutflowLoader } from "@/components/outflow-loader"
+import { PageSkeleton } from "@/components/ui/skeletons"
 
 export default function GlobalLoading() {
-  return <OutflowLoader />
+  return <PageSkeleton />
 }

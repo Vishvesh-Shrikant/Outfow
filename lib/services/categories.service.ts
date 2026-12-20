@@ -64,6 +64,13 @@ export const STARTER_CATEGORIES: StarterCategorySpec[] = [
     subcategories: ["Salary", "Bonus", "Freelancing"],
   },
   {
+    name: "Returns and Refunds",
+    direction: "CREDIT",
+    color: "#06B6D4",
+    icon: "rotate-ccw",
+    subcategories: ["Merchant Refund", "Order Return", "Cashback & Reversal"],
+  },
+  {
     name: "Shopping",
     direction: "DEBIT",
     color: "#A855F7",
@@ -156,7 +163,42 @@ export async function seedStarterCategoriesForUser(tx: TxClient, userId: string)
   }
 }
 
+const ensuredReturnsCategoryUsers = new Set<string>()
+
+export async function ensureReturnsAndRefundsCategory(userId: string) {
+  if (ensuredReturnsCategoryUsers.has(userId)) return
+  const existing = await db.category.findFirst({
+    where: {
+      userId,
+      name: { equals: "Returns and Refunds", mode: "insensitive" },
+    },
+    select: { id: true },
+  })
+  if (!existing) {
+    await db.category.create({
+      data: {
+        userId,
+        name: "Returns and Refunds",
+        direction: "CREDIT",
+        color: "#06B6D4",
+        icon: "rotate-ccw",
+        requiresFundName: false,
+        excludeFromCashFlow: false,
+        subcategories: {
+          create: [
+            { name: "Merchant Refund" },
+            { name: "Order Return" },
+            { name: "Cashback & Reversal" },
+          ],
+        },
+      },
+    })
+  }
+  ensuredReturnsCategoryUsers.add(userId)
+}
+
 export async function listCategories(userId: string) {
+  await ensureReturnsAndRefundsCategory(userId)
   return db.category.findMany({
     where: { userId },
     orderBy: [{ archivedAt: "asc" }, { name: "asc" }],

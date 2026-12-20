@@ -1,25 +1,28 @@
+import { Suspense } from "react"
 import { Sparkles } from "lucide-react"
 import { acknowledgeRecapAction } from "@/app/actions"
 import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/primitives"
+import { ListCardSkeleton } from "@/components/ui/skeletons"
 import { requireAuthenticatedContext } from "@/lib/services/auth.service"
 import { getDashboardRecapState } from "@/lib/services/recaps.service"
 import { formatLocalDate, shiftMonth } from "@/lib/timezone"
 import { compareAmounts, formatINR } from "@/lib/utils"
 
-export default async function RecapsPage() {
-  const ctx = await requireAuthenticatedContext()
-  const state = await getDashboardRecapState(ctx.userId, ctx.timezone, ctx.currency, {
+async function RecapsContent({
+  userId,
+  timezone,
+  currency,
+}: {
+  userId: string
+  timezone: string
+  currency: string
+}) {
+  const state = await getDashboardRecapState(userId, timezone, currency, {
     forceSync: true,
   })
 
   return (
-      <div className="space-y-6">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">Monthly Financial Recaps</h1>
-          <p className="text-sm text-[var(--muted)] mt-1">
-            Historical monthly cash-flow snapshots generated for completed calendar months. Backdated transaction edits automatically revise snapshots while preserving viewed state.
-          </p>
-        </div>
+    <>
 
         {state.recaps.length === 0 ? (
           <Card>
@@ -78,20 +81,16 @@ export default async function RecapsPage() {
                     <div>
                       <div className="flex items-center gap-2 flex-wrap">
                         <CardTitle className="text-lg">{recap.monthKey} Recap</CardTitle>
-                        <Badge tone={recap.viewedAt ? "neutral" : "primary"}>
-                          {recap.viewedAt
-                            ? `Viewed ${formatLocalDate(recap.viewedAt, ctx.timezone)}`
-                            : "Unviewed"}
-                        </Badge>
+                        {!recap.viewedAt && <Badge tone="primary">Unviewed</Badge>}
                         {recap.revision > 1 && (
                           <Badge tone="delta">Revision {recap.revision}</Badge>
                         )}
                       </div>
                       <CardDescription className="mt-1">
-                        {s.transactionCount} transactions · Generated{" "}
-                        {formatLocalDate(recap.generatedAt, ctx.timezone)}
+                        {s.transactionCount} transactions
+                        {recap.viewedAt ? ` · Viewed ${formatLocalDate(recap.viewedAt, timezone)}` : ""}
                         {recap.revisedAt
-                          ? ` · Revised ${formatLocalDate(recap.revisedAt, ctx.timezone)}`
+                          ? ` · Revised ${formatLocalDate(recap.revisedAt, timezone)}`
                           : ""}
                       </CardDescription>
                     </div>
@@ -209,6 +208,25 @@ export default async function RecapsPage() {
             })()}
           </div>
         )}
+    </>
+  )
+}
+
+export default async function RecapsPage() {
+  const ctx = await requireAuthenticatedContext()
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-2xl font-bold tracking-tight">Monthly Financial Recaps</h1>
+        <p className="text-sm text-[var(--muted)] mt-1">
+          Monthly cash-flow summaries for completed calendar months.
+        </p>
       </div>
+
+      <Suspense fallback={<ListCardSkeleton rows={6} />}>
+        <RecapsContent userId={ctx.userId} timezone={ctx.timezone} currency={ctx.currency} />
+      </Suspense>
+    </div>
   )
 }

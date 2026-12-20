@@ -4,22 +4,58 @@ import {
   OfflineBanner,
   PrimaryNav,
   type PrimaryNavItem,
+  SectionSubNav,
   ThemeToggleButton,
 } from "@/components/app-shell-controls"
 import { Button } from "@/components/ui/primitives"
 
 const NAV_ITEMS: PrimaryNavItem[] = [
   { href: "/", label: "Dashboard", iconKey: "dashboard" },
-  { href: "/transactions", label: "Transactions", iconKey: "transactions" },
-  { href: "/accounts", label: "Accounts", iconKey: "accounts" },
-  { href: "/credit-cards", label: "Credit Cards", iconKey: "credit-cards" },
-  { href: "/recurring", label: "Recurring", iconKey: "recurring" },
-  { href: "/investments", label: "Investments", iconKey: "investments" },
-  { href: "/net-worth", label: "Net Worth", iconKey: "net-worth" },
-  { href: "/analytics", label: "Analytics", iconKey: "analytics" },
-  { href: "/recaps", label: "Recap", iconKey: "recaps" },
-  { href: "/categories", label: "Categories", iconKey: "categories" },
-  { href: "/settings", label: "Settings", iconKey: "settings" },
+  {
+    href: "/transactions",
+    label: "Transactions",
+    iconKey: "transactions",
+    subItems: [
+      { href: "/transactions", label: "All" },
+      { href: "/recurring", label: "Recurring" },
+    ],
+  },
+  {
+    href: "/accounts",
+    label: "Accounts",
+    iconKey: "accounts",
+    subItems: [
+      { href: "/accounts", label: "Bank" },
+      { href: "/credit-cards", label: "Cards" },
+    ],
+  },
+  {
+    href: "/investments",
+    label: "Wealth",
+    iconKey: "investments",
+    subItems: [
+      { href: "/investments", label: "Investments" },
+      { href: "/net-worth", label: "Net Worth" },
+    ],
+  },
+  {
+    href: "/analytics",
+    label: "Insights",
+    iconKey: "analytics",
+    subItems: [
+      { href: "/analytics", label: "Analytics" },
+      { href: "/recaps", label: "Recap" },
+    ],
+  },
+  {
+    href: "/settings",
+    label: "Settings",
+    iconKey: "settings",
+    subItems: [
+      { href: "/settings", label: "Preferences" },
+      { href: "/categories", label: "Categories" },
+    ],
+  },
 ]
 
 export function AppShell({
@@ -95,6 +131,7 @@ export function AppShell({
       </header>
 
       <main className="mx-auto w-full max-w-7xl flex-1 px-3 py-5 sm:px-6 sm:py-6 lg:px-8">
+        <SectionSubNav items={NAV_ITEMS} />
         <div className="outflow-page-enter">{children}</div>
       </main>
     </div>

@@ -5,9 +5,11 @@ import { useCallback, useEffect, useState } from "react"
 import { ArrowDownLeft, ArrowLeftRight, ArrowUpRight, Ban, Edit3, Eye, Filter } from "lucide-react"
 import { voidTransaction, voidTransferAction } from "@/app/actions"
 import { IdempotencyInput } from "@/components/idempotency-input"
-import { OutflowLoader } from "@/components/outflow-loader"
 import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/primitives"
+import { LedgerTableSkeleton } from "@/components/ui/skeletons"
 import { formatINR } from "@/lib/utils"
+
+const ledgerCache = new Map<string, { items: LedgerRowDto[]; nextCursor: string | null }>()
 
 export interface LedgerFilterState {
   q: string
@@ -88,33 +90,66 @@ export function TransactionsLedgerClient({
   }>
   initialFilters: LedgerFilterState
 }) {
+  const initialCacheKey = buildSearchParams(initialFilters).toString()
+  const cachedInitial = ledgerCache.get(initialCacheKey)
+
+  const countActiveFilters = (f: LedgerFilterState) =>
+    [
+      f.q.trim(),
+      f.type,
+      f.account,
+      f.category,
+      f.subcategory,
+      f.startDate,
+      f.endDate,
+      f.minAmount.trim(),
+      f.maxAmount.trim(),
+      f.source,
+      f.sort !== "newest" ? f.sort : "",
+      f.includeVoided ? "1" : "",
+    ].filter(Boolean).length
+
   const [filters, setFilters] = useState<LedgerFilterState>(initialFilters)
   const [activeFilters, setActiveFilters] = useState<LedgerFilterState>(initialFilters)
-  const [items, setItems] = useState<LedgerRowDto[]>([])
-  const [nextCursor, setNextCursor] = useState<string | null>(null)
-  const [loading, setLoading] = useState(true)
+  const [filtersOpen, setFiltersOpen] = useState(() => countActiveFilters(initialFilters) > 0)
+  const [items, setItems] = useState<LedgerRowDto[]>(cachedInitial?.items ?? [])
+  const [nextCursor, setNextCursor] = useState<string | null>(cachedInitial?.nextCursor ?? null)
+  const [loading, setLoading] = useState(!cachedInitial)
   const [loadingMore, setLoadingMore] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
+  const activeFilterCount = countActiveFilters(activeFilters)
+
   const fetchLedger = useCallback(
     async (targetFilters: LedgerFilterState, cursor?: string | null, append = false) => {
+      const sp = buildSearchParams(targetFilters, cursor)
+      const cacheKey = sp.toString()
+      const hasCached = !append && !cursor && ledgerCache.has(cacheKey)
+
       if (append) {
         setLoadingMore(true)
-      } else {
+      } else if (!hasCached) {
         setLoading(true)
       }
       setError(null)
       try {
-        const sp = buildSearchParams(targetFilters, cursor)
-        const res = await fetch(`/api/transactions?${sp.toString()}`, { cache: "no-store" })
+        const res = await fetch(`/api/transactions?${cacheKey}`, { cache: "no-store" })
         if (!res.ok) {
           throw new Error("Could not load ledger entries.")
         }
         const json = (await res.json()) as { items: LedgerRowDto[]; nextCursor: string | null }
-        setItems(prev => (append ? [...prev, ...json.items] : json.items))
+        setItems(prev => {
+          const next = append ? [...prev, ...json.items] : json.items
+          if (!append && !cursor) {
+            ledgerCache.set(cacheKey, { items: next, nextCursor: json.nextCursor })
+          }
+          return next
+        })
         setNextCursor(json.nextCursor)
       } catch (err) {
-        setError(err instanceof Error ? err.message : "Failed to load transactions.")
+        if (!hasCached) {
+          setError(err instanceof Error ? err.message : "Failed to load transactions.")
+        }
       } finally {
         setLoading(false)
         setLoadingMore(false)
@@ -147,16 +182,40 @@ export function TransactionsLedgerClient({
   const preservedFilterQuery = Object.fromEntries(buildSearchParams(activeFilters).entries())
 
   return (
-    <>
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <Filter className="h-4 w-4 text-[var(--primary)]" />
-            Filter &amp; Sort Ledger
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          <form onSubmit={applyFilters} className="space-y-3">
+    <Card>
+      <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
+        <div>
+          <CardTitle>Ledger Entries</CardTitle>
+          <CardDescription>
+            {loading
+              ? "Loading transactions..."
+              : `Showing ${items.length} transaction${items.length === 1 ? "" : "s"}${
+                  activeFilterCount > 0 ? ` · ${activeFilterCount} filter${activeFilterCount === 1 ? "" : "s"} active` : ""
+                }.`}
+          </CardDescription>
+        </div>
+        <div className="flex items-center gap-2">
+          {activeFilterCount > 0 && (
+            <Button type="button" variant="ghost" size="sm" onClick={resetFilters} disabled={loading}>
+              Reset
+            </Button>
+          )}
+          <Button
+            type="button"
+            variant={filtersOpen || activeFilterCount > 0 ? "default" : "secondary"}
+            size="sm"
+            onClick={() => setFiltersOpen(prev => !prev)}
+            aria-expanded={filtersOpen}
+          >
+            <Filter className="h-3.5 w-3.5" />
+            Filters{activeFilterCount > 0 ? ` (${activeFilterCount})` : ""}
+          </Button>
+        </div>
+      </CardHeader>
+
+      <CardContent className="space-y-4">
+        {filtersOpen && (
+          <form onSubmit={applyFilters} className="space-y-3 pb-4 border-b border-[var(--border)]">
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
               <label className="field">
                 Search Description / Fund
@@ -325,23 +384,10 @@ export function TransactionsLedgerClient({
               </div>
             </div>
           </form>
-        </CardContent>
-      </Card>
+        )}
 
-      <Card>
-        <CardHeader className="flex flex-row items-center justify-between">
-          <div>
-            <CardTitle>Ledger Entries</CardTitle>
-            <CardDescription>
-              {loading
-                ? "Loading transactions..."
-                : `Showing ${items.length} transaction${items.length === 1 ? "" : "s"}.`}
-            </CardDescription>
-          </div>
-        </CardHeader>
-        <CardContent>
-          {loading ? (
-            <OutflowLoader compact label="Loading ledger entries..." />
+        {loading ? (
+            <LedgerTableSkeleton rows={8} />
           ) : error ? (
             <p className="py-8 text-center text-sm text-[var(--debit)]">{error}</p>
           ) : items.length === 0 ? (
@@ -564,8 +610,7 @@ export function TransactionsLedgerClient({
               </Button>
             </div>
           )}
-        </CardContent>
-      </Card>
-    </>
+      </CardContent>
+    </Card>
   )
 }

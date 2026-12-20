@@ -1,3 +1,4 @@
+import { Suspense } from "react"
 import Link from "next/link"
 import { Download, KeyRound, ShieldAlert, Smartphone, Trash2 } from "lucide-react"
 import {
@@ -9,6 +10,7 @@ import {
 import { PushDeviceManager } from "@/components/push-device-manager"
 import { StatusBanner } from "@/components/status-banner"
 import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/primitives"
+import { ListCardSkeleton } from "@/components/ui/skeletons"
 import { listActiveSessions, requireAuthenticatedContext } from "@/lib/services/auth.service"
 import { getVapidConfig, listUserPushDevices } from "@/lib/services/notifications.service"
 import { formatLocalDate } from "@/lib/timezone"
@@ -27,6 +29,136 @@ const COMMON_TIMEZONES = [
   "Australia/Sydney",
 ]
 
+async function DevicesAndSessionsSection({
+  userId,
+  timezone,
+  sessionToken,
+  vapidPublicKey,
+  vapidConfigured,
+}: {
+  userId: string
+  timezone: string
+  sessionToken: string | null
+  vapidPublicKey: string
+  vapidConfigured: boolean
+}) {
+  const [sessions, pushDevices] = await Promise.all([
+    listActiveSessions(userId),
+    listUserPushDevices(userId),
+  ])
+
+  return (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <Smartphone className="h-4 w-4 text-[var(--primary)]" />
+                Registered Notification Devices
+              </CardTitle>
+              <CardDescription>
+                Manage push notifications on your browsers and devices.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <PushDeviceManager
+                vapidPublicKey={vapidPublicKey}
+                vapidConfigured={vapidConfigured}
+              />
+
+              {pushDevices.length === 0 ? (
+                <p className="text-xs text-[var(--muted)]">No devices registered yet.</p>
+              ) : (
+                <ul className="divide-y divide-[var(--border)] text-xs">
+                  {pushDevices.map(dev => {
+                    const revoked = Boolean(dev.revokedAt)
+                    return (
+                      <li key={dev.id} className="py-2.5 flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="font-medium truncate max-w-[240px]">
+                              {dev.userAgent?.slice(0, 56) || "Browser / PWA Device"}
+                            </span>
+                            {revoked && <Badge tone="debit">Revoked</Badge>}
+                          </div>
+                          <span className="text-[var(--muted)] block mt-0.5">
+                            Added {formatLocalDate(dev.createdAt, timezone)}
+                            {dev.lastUsedAt ? ` · Last push ${formatLocalDate(dev.lastUsedAt, timezone)}` : ""}
+                          </span>
+                        </div>
+                        {!revoked && (
+                          <form action={revokePushDeviceAction}>
+                            <input type="hidden" name="subscriptionId" value={dev.id} />
+                            <Button type="submit" variant="ghost" size="sm">
+                              Revoke
+                            </Button>
+                          </form>
+                        )}
+                      </li>
+                    )
+                  })}
+                </ul>
+              )}
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader className="flex flex-row items-start justify-between gap-2">
+              <div>
+                <CardTitle className="flex items-center gap-2">
+                  <KeyRound className="h-4 w-4 text-[var(--primary)]" />
+                  Active Sessions
+                </CardTitle>
+                <CardDescription>
+                  Sign out other devices anytime.
+                </CardDescription>
+              </div>
+              {sessions.length > 1 && (
+                <form action={manageSessionAction}>
+                  <input type="hidden" name="intent" value="revoke-others" />
+                  <Button type="submit" variant="secondary" size="sm">
+                    Revoke Others
+                  </Button>
+                </form>
+              )}
+            </CardHeader>
+            <CardContent>
+              {sessions.length === 0 ? (
+                <p className="text-xs text-[var(--muted)]">Only this session is active.</p>
+              ) : (
+                <ul className="divide-y divide-[var(--border)] text-xs">
+                  {sessions.map(s => {
+                    const isCurrent = s.sessionToken === sessionToken
+                    return (
+                      <li key={s.id} className="py-2.5 flex items-center justify-between gap-2">
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono">Session ••••{s.id.slice(-6)}</span>
+                            {isCurrent && <span className="text-[var(--muted)]">(current)</span>}
+                          </div>
+                          <span className="text-[var(--muted)] block mt-0.5">
+                            Expires {formatLocalDate(s.expires, timezone)}
+                          </span>
+                        </div>
+                        {!isCurrent && (
+                          <form action={manageSessionAction}>
+                            <input type="hidden" name="intent" value="revoke-one" />
+                            <input type="hidden" name="sessionId" value={s.id} />
+                            <Button type="submit" variant="ghost" size="sm">
+                              Revoke
+                            </Button>
+                          </form>
+                        )}
+                      </li>
+                    )
+                  })}
+                </ul>
+              )}
+            </CardContent>
+          </Card>
+        </div>
+  )
+}
+
 export default async function SettingsPage({
   searchParams,
 }: {
@@ -35,11 +167,6 @@ export default async function SettingsPage({
   const ctx = await requireAuthenticatedContext()
   const query = await searchParams
   const vapid = getVapidConfig()
-
-  const [sessions, pushDevices] = await Promise.all([
-    listActiveSessions(ctx.userId),
-    listUserPushDevices(ctx.userId),
-  ])
 
   const timezoneOptions = COMMON_TIMEZONES.includes(ctx.timezone)
     ? COMMON_TIMEZONES
@@ -51,7 +178,7 @@ export default async function SettingsPage({
           <div>
             <h1 className="text-2xl font-bold tracking-tight">Settings &amp; Preferences</h1>
             <p className="text-sm text-[var(--muted)] mt-1">
-              Manage profile, timezone, appearance, notification privacy, registered devices, active sessions, data export, and account security.
+              Manage profile, notifications, devices, sessions, and data export.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -69,9 +196,6 @@ export default async function SettingsPage({
         <Card>
           <CardHeader>
             <CardTitle>Profile, Regional &amp; Notification Preferences</CardTitle>
-            <CardDescription>
-              Changing your timezone automatically rebuilds your monthly summaries.
-            </CardDescription>
           </CardHeader>
           <CardContent>
             <form action={saveUserSettings} className="space-y-5">
@@ -188,123 +312,29 @@ export default async function SettingsPage({
           </CardContent>
         </Card>
 
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <Smartphone className="h-4 w-4 text-[var(--primary)]" />
-                Registered Notification Devices
-              </CardTitle>
-              <CardDescription>
-                Manage Web Push subscriptions across desktop browsers and iPhone Home Screen PWAs.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <PushDeviceManager
-                vapidPublicKey={vapid.publicKey}
-                vapidConfigured={vapid.configured}
-              />
-
-              {pushDevices.length === 0 ? (
-                <p className="text-xs text-[var(--muted)]">No devices registered yet.</p>
-              ) : (
-                <ul className="divide-y divide-[var(--border)] text-xs">
-                  {pushDevices.map(dev => {
-                    const revoked = Boolean(dev.revokedAt)
-                    return (
-                      <li key={dev.id} className="py-2.5 flex items-center justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2">
-                            <span className="font-medium truncate max-w-[240px]">
-                              {dev.userAgent?.slice(0, 56) || "Browser / PWA Device"}
-                            </span>
-                            <Badge tone={revoked ? "debit" : "credit"}>
-                              {revoked ? "Revoked" : "Active"}
-                            </Badge>
-                          </div>
-                          <span className="text-[var(--muted)] block mt-0.5">
-                            Added {formatLocalDate(dev.createdAt, ctx.timezone)}
-                            {dev.lastUsedAt ? ` · Last push ${formatLocalDate(dev.lastUsedAt, ctx.timezone)}` : ""}
-                          </span>
-                        </div>
-                        {!revoked && (
-                          <form action={revokePushDeviceAction}>
-                            <input type="hidden" name="subscriptionId" value={dev.id} />
-                            <Button type="submit" variant="ghost" size="sm">
-                              Revoke
-                            </Button>
-                          </form>
-                        )}
-                      </li>
-                    )
-                  })}
-                </ul>
-              )}
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader className="flex flex-row items-start justify-between gap-2">
-              <div>
-                <CardTitle className="flex items-center gap-2">
-                  <KeyRound className="h-4 w-4 text-[var(--primary)]" />
-                  Active Sessions
-                </CardTitle>
-                <CardDescription>
-                  Multi-device persistent sessions across your devices. Revoking a session invalidates it immediately.
-                </CardDescription>
-              </div>
-              {sessions.length > 1 && (
-                <form action={manageSessionAction}>
-                  <input type="hidden" name="intent" value="revoke-others" />
-                  <Button type="submit" variant="secondary" size="sm">
-                    Revoke Others
-                  </Button>
-                </form>
-              )}
-            </CardHeader>
-            <CardContent>
-              {sessions.length === 0 ? (
-                <p className="text-xs text-[var(--muted)]">Active session verified via Auth.js.</p>
-              ) : (
-                <ul className="divide-y divide-[var(--border)] text-xs">
-                  {sessions.map(s => {
-                    const isCurrent = s.sessionToken === ctx.sessionToken
-                    return (
-                      <li key={s.id} className="py-2.5 flex items-center justify-between gap-2">
-                        <div>
-                          <div className="flex items-center gap-2">
-                            <span className="font-mono">Session ••••{s.id.slice(-6)}</span>
-                            {isCurrent && <Badge tone="primary">Current Device</Badge>}
-                          </div>
-                          <span className="text-[var(--muted)] block mt-0.5">
-                            Expires {formatLocalDate(s.expires, ctx.timezone)}
-                          </span>
-                        </div>
-                        {!isCurrent && (
-                          <form action={manageSessionAction}>
-                            <input type="hidden" name="intent" value="revoke-one" />
-                            <input type="hidden" name="sessionId" value={s.id} />
-                            <Button type="submit" variant="ghost" size="sm">
-                              Revoke
-                            </Button>
-                          </form>
-                        )}
-                      </li>
-                    )
-                  })}
-                </ul>
-              )}
-            </CardContent>
-          </Card>
-        </div>
+        <Suspense
+          fallback={
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              <ListCardSkeleton rows={3} />
+              <ListCardSkeleton rows={3} />
+            </div>
+          }
+        >
+          <DevicesAndSessionsSection
+            userId={ctx.userId}
+            timezone={ctx.timezone}
+            sessionToken={ctx.sessionToken}
+            vapidPublicKey={vapid.publicKey}
+            vapidConfigured={vapid.configured}
+          />
+        </Suspense>
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           <Card>
             <CardHeader>
               <CardTitle>Data Export (CSV)</CardTitle>
               <CardDescription>
-                Download your complete transaction ledger (including posted and voided entries) with CSV formula-injection protection.
+                Download your complete transaction ledger as CSV.
               </CardDescription>
             </CardHeader>
             <CardContent>
@@ -324,7 +354,7 @@ export default async function SettingsPage({
                 Delete Account Permanently
               </CardTitle>
               <CardDescription>
-                Irreversibly purges your user profile, financial accounts, categories, transactions, recurring schedules, summaries, recaps, push subscriptions, and audit records.
+                Permanently deletes your account and all financial data.
               </CardDescription>
             </CardHeader>
             <CardContent>

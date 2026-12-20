@@ -1,3 +1,4 @@
+import { Suspense } from "react"
 import Link from "next/link"
 import { FinancialAccountType } from "@prisma/client"
 import {
@@ -16,6 +17,7 @@ import { archiveAccount, rebuildAccountBalancesAction, saveAccount } from "@/app
 import { IdempotencyInput } from "@/components/idempotency-input"
 import { StatusBanner } from "@/components/status-banner"
 import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/primitives"
+import { FormCardSkeleton, ListCardSkeleton, MetricGridSkeleton } from "@/components/ui/skeletons"
 import { getLiquidAndLiabilityTotals, listAccountsWithCashFlow } from "@/lib/services/accounts.service"
 import { requireAuthenticatedContext } from "@/lib/services/auth.service"
 import { formatLocalDate, localDateStartUtc, localMonthKey, localToday, monthStartStr } from "@/lib/timezone"
@@ -29,42 +31,28 @@ const REGULAR_ACCOUNT_TYPE_LABELS: Record<Exclude<FinancialAccountType, "CREDIT_
   INVESTMENT: "Investment Account",
 }
 
-export default async function AccountsPage({
-  searchParams,
+async function AccountsContent({
+  userId,
+  timezone,
+  query,
 }: {
-  searchParams: Promise<Record<string, string | undefined>>
+  userId: string
+  timezone: string
+  query: Record<string, string | undefined>
 }) {
-  const ctx = await requireAuthenticatedContext()
-  const query = await searchParams
   const [allAccounts, totals] = await Promise.all([
-    listAccountsWithCashFlow(ctx.userId),
-    getLiquidAndLiabilityTotals(ctx.userId),
+    listAccountsWithCashFlow(userId),
+    getLiquidAndLiabilityTotals(userId),
   ])
   const accounts = allAccounts.filter(a => a.type !== "CREDIT_CARD")
   const editing = query.edit ? accounts.find(a => a.id === query.edit) ?? null : null
-  const todayStr = localToday(ctx.timezone)
-  const curMonth = localMonthKey(ctx.timezone)
-  const monthStartUtc = localDateStartUtc(monthStartStr(curMonth), ctx.timezone)
+  const todayStr = localToday(timezone)
+  const curMonth = localMonthKey(timezone)
+  const monthStartUtc = localDateStartUtc(monthStartStr(curMonth), timezone)
   const activeSavings = accounts.filter(a => a.type === "SAVINGS" && !a.archivedAt)
 
   return (
-      <div className="space-y-6">
-        <div className="flex flex-wrap items-end justify-between gap-4">
-          <div>
-            <h1 className="text-2xl font-bold tracking-tight">Financial Accounts &amp; Balances</h1>
-            <p className="text-sm text-[var(--muted)] mt-1">
-              Manage bank, cash, wallet, investment, and credit card accounts. Recorded balances are ledger-derived; reconcile against bank statements to verify.
-            </p>
-          </div>
-          <form action={rebuildAccountBalancesAction}>
-            <Button type="submit" variant="secondary" size="sm">
-              <RefreshCw className="h-3.5 w-3.5" />
-              Rebuild Derived Balances
-            </Button>
-          </form>
-        </div>
-
-        <StatusBanner saved={query.saved} error={query.error} />
+    <>
 
         {activeSavings.length > 0 && (
           <Card className="border-[var(--primary)]/35 bg-[var(--surface-elevated)]/60">
@@ -73,7 +61,6 @@ export default async function AccountsPage({
                 <CardTitle className="text-sm font-semibold">
                   Permanent Monthly Reminder · 1st of Every Month (Savings Accounts)
                 </CardTitle>
-                <Badge tone="primary">Recurring 1st-of-Month</Badge>
               </div>
               <CardDescription>
                 Verify each savings account&apos;s monthly opening balance and reconcile against your bank statement for {curMonth}.
@@ -114,13 +101,13 @@ export default async function AccountsPage({
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <Card>
             <CardHeader className="pb-1">
-              <CardDescription>Total Recorded Liquid Balance</CardDescription>
+              <CardDescription>Cash balance</CardDescription>
               <CardTitle className="text-xl font-bold tabular-nums text-[var(--credit)]">
                 {formatINR(totals.totalLiquidBalance)}
               </CardTitle>
             </CardHeader>
             <CardContent className="text-xs text-[var(--muted)]">
-              Across active liquid accounts (excludes credit cards &amp; investments)
+              Across active liquid accounts
             </CardContent>
           </Card>
           <Card>
@@ -142,7 +129,7 @@ export default async function AccountsPage({
           <CardHeader>
             <CardTitle>{editing ? `Edit Account: ${editing.name}` : "Add Financial Account"}</CardTitle>
             <CardDescription>
-              Never enter banking passwords, PINs, CVVs, or full card numbers — only optional last 4 digits for visual identification.
+              Optional last 4 digits only. Never enter passwords, PINs, or CVVs.
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -252,25 +239,21 @@ export default async function AccountsPage({
                     <div>
                       <div className="flex items-center gap-2 flex-wrap">
                         <CardTitle>{acc.name}</CardTitle>
-                        <Badge tone={isArchived ? "neutral" : "primary"}>
-                          {REGULAR_ACCOUNT_TYPE_LABELS[acc.type as Exclude<FinancialAccountType, "CREDIT_CARD">] ?? acc.type}
-                        </Badge>
-                        {acc.isBalanceInitialized ? (
-                          <Badge tone="credit">Balance Initialised</Badge>
-                        ) : (
-                          <Badge tone="delta">Uninitialised / Estimated</Badge>
+                        {!acc.isBalanceInitialized && (
+                          <Badge tone="delta">Uninitialised</Badge>
                         )}
-                        {!acc.isLiquid && <Badge tone="neutral">Non-liquid</Badge>}
                         {isArchived && <Badge tone="debit">Archived</Badge>}
                       </div>
                       <CardDescription className="mt-1">
                         {[
+                          REGULAR_ACCOUNT_TYPE_LABELS[acc.type as Exclude<FinancialAccountType, "CREDIT_CARD">] ?? acc.type,
                           acc.institutionName,
                           acc.lastFourDigits ? `•••• ${acc.lastFourDigits}` : null,
+                          !acc.isLiquid ? "Non-liquid" : null,
                           acc.currency,
                           `${acc._count.transactions} posted txns`,
                           acc.lastReconciledAt
-                            ? `Reconciled ${formatLocalDate(acc.lastReconciledAt, ctx.timezone)}`
+                            ? `Reconciled ${formatLocalDate(acc.lastReconciledAt, timezone)}`
                             : "Not reconciled yet",
                         ]
                           .filter(Boolean)
@@ -370,6 +353,48 @@ export default async function AccountsPage({
             })}
           </div>
         )}
+      </>
+  )
+}
+
+export default async function AccountsPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | undefined>>
+}) {
+  const ctx = await requireAuthenticatedContext()
+  const query = await searchParams
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight">Financial Accounts &amp; Balances</h1>
+          <p className="text-sm text-[var(--muted)] mt-1">
+            Manage bank, cash, wallet, and investment accounts.
+          </p>
+        </div>
+        <form action={rebuildAccountBalancesAction}>
+          <Button type="submit" variant="secondary" size="sm">
+            <RefreshCw className="h-3.5 w-3.5" />
+            Rebuild Derived Balances
+          </Button>
+        </form>
       </div>
+
+      <StatusBanner saved={query.saved} error={query.error} />
+
+      <Suspense
+        fallback={
+          <div className="space-y-6">
+            <MetricGridSkeleton count={2} />
+            <FormCardSkeleton fields={4} />
+            <ListCardSkeleton rows={4} />
+          </div>
+        }
+      >
+        <AccountsContent userId={ctx.userId} timezone={ctx.timezone} query={query} />
+      </Suspense>
+    </div>
   )
 }

@@ -1,3 +1,4 @@
+import { Suspense } from "react"
 import { RecurrenceFrequency } from "@prisma/client"
 import Link from "next/link"
 import { AlertTriangle, CalendarClock, CheckCircle2, Edit3, PauseCircle, PlayCircle, SkipForward, XCircle } from "lucide-react"
@@ -5,11 +6,12 @@ import { manageRecurring, saveRecurring } from "@/app/actions"
 import { IdempotencyInput } from "@/components/idempotency-input"
 import { StatusBanner } from "@/components/status-banner"
 import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/primitives"
+import { FormCardSkeleton, ListCardSkeleton } from "@/components/ui/skeletons"
 import { db } from "@/lib/db"
 import { requireAuthenticatedContext } from "@/lib/services/auth.service"
 import { formatReminderTime, listRecurringWorkspace } from "@/lib/services/recurring.service"
 import { fromDbDate, localDateStartUtc, localMonthKey, monthStartStr } from "@/lib/timezone"
-import { formatINR } from "@/lib/utils"
+import { formatINR, formatShortDueDate } from "@/lib/utils"
 
 const FREQ_LABELS: Record<RecurrenceFrequency, string> = {
   WEEKLY: "Weekly",
@@ -18,31 +20,32 @@ const FREQ_LABELS: Record<RecurrenceFrequency, string> = {
   YEARLY: "Yearly",
 }
 
-export default async function RecurringPage({
-  searchParams,
+async function RecurringContent({
+  userId,
+  timezone,
+  query,
 }: {
-  searchParams: Promise<Record<string, string | undefined>>
+  userId: string
+  timezone: string
+  query: Record<string, string | undefined>
 }) {
-  const ctx = await requireAuthenticatedContext()
-  const query = await searchParams
-
   const [accounts, categories, workspace, investments] = await Promise.all([
     db.financialAccount.findMany({
-      where: { userId: ctx.userId, archivedAt: null },
+      where: { userId, archivedAt: null },
       orderBy: { name: "asc" },
     }),
     db.category.findMany({
       where: {
-        userId: ctx.userId,
+        userId,
         archivedAt: null,
         direction: { in: ["DEBIT", "BOTH"] },
       },
       orderBy: { name: "asc" },
       include: { subcategories: { where: { archivedAt: null }, orderBy: { name: "asc" } } },
     }),
-    listRecurringWorkspace(ctx.userId, ctx.timezone),
+    listRecurringWorkspace(userId, timezone),
     db.investment.findMany({
-      where: { userId: ctx.userId, status: "ACTIVE" },
+      where: { userId, status: "ACTIVE" },
       orderBy: { name: "asc" },
       select: { id: true, name: true },
     }),
@@ -53,8 +56,8 @@ export default async function RecurringPage({
     ? workspace.schedules.find(s => s.id === query.edit && s.status !== "CANCELLED") ?? null
     : null
 
-  const curMonth = localMonthKey(ctx.timezone)
-  const monthStartUtc = localDateStartUtc(monthStartStr(curMonth), ctx.timezone)
+  const curMonth = localMonthKey(timezone)
+  const monthStartUtc = localDateStartUtc(monthStartStr(curMonth), timezone)
   const savingsAccounts = accounts.filter(a => a.type === "SAVINGS")
 
   const actionableOccurrences = [
@@ -64,15 +67,7 @@ export default async function RecurringPage({
   ]
 
   return (
-      <div className="space-y-6">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">Recurring Payments &amp; Reminders</h1>
-          <p className="text-sm font-normal text-[var(--muted)] mt-1">
-            Manage scheduled bill payments, subscriptions, SIPs, and permanent monthly account reconciliation reminders.
-          </p>
-        </div>
-
-        <StatusBanner saved={query.saved} error={query.error} />
+    <>
 
         {savingsAccounts.length > 0 && (
           <Card className="border-[var(--primary)]/40 bg-[var(--surface-elevated)]/60">
@@ -82,10 +77,9 @@ export default async function RecurringPage({
                   <CalendarClock className="h-4 w-4 text-[var(--primary)]" />
                   Savings Account Monthly Opening Balance &amp; Reconciliation
                 </CardTitle>
-                <Badge tone="primary">Permanent · 1st of Every Month</Badge>
               </div>
               <CardDescription className="text-xs font-normal">
-                Scheduled automatically on the 1st of every month for all active savings accounts to update the monthly opening balance and reconcile with your bank statement.
+                Check each savings account&apos;s opening balance on the 1st of each month.
               </CardDescription>
             </CardHeader>
             <CardContent className="divide-y divide-[var(--border)]">
@@ -100,12 +94,12 @@ export default async function RecurringPage({
                     <div>
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="text-sm font-semibold text-[var(--text)]">{sav.name}</span>
-                        <Badge tone={upToDate ? "credit" : "delta"}>
-                          {upToDate ? `Completed for ${curMonth}` : `Due for ${curMonth}`}
-                        </Badge>
+                        {!upToDate && <Badge tone="delta">Due for {curMonth}</Badge>}
                       </div>
                       <p className="text-xs font-normal text-[var(--muted)] m-0 mt-0.5 tabular-nums">
-                        Purpose: Update {curMonth} opening balance &amp; reconcile recorded ledger balance
+                        {upToDate
+                          ? `Completed for ${curMonth}`
+                          : `Update ${curMonth} opening balance & reconcile`}
                       </p>
                     </div>
                     <Button asChild size="sm" variant={upToDate ? "secondary" : "default"}>
@@ -128,7 +122,7 @@ export default async function RecurringPage({
                 Actionable Payment Occurrences ({actionableOccurrences.length})
               </CardTitle>
               <CardDescription>
-                Confirm actual payment amount and date, or skip an occurrence without affecting future cycles. Paused schedules are excluded until resumed.
+                Confirm the paid amount and date, or skip this cycle.
               </CardDescription>
             </CardHeader>
             <CardContent className="divide-y divide-[var(--border)]">
@@ -138,27 +132,15 @@ export default async function RecurringPage({
                     <div>
                       <div className="flex items-center gap-2 flex-wrap">
                         <strong className="text-sm font-semibold">{occ.paymentName}</strong>
-                        <Badge tone="neutral">
-                          {occ.fundName ? "Investment SIP Payment" : "Scheduled Bill / Autopay"}
-                        </Badge>
-                        {occ.derivedState === "OVERDUE" ? (
+                        {occ.derivedState === "OVERDUE" && (
                           <Badge tone="debit">
                             <AlertTriangle className="h-3 w-3" />
-                            Overdue ({occ.dueStr})
+                            OVERDUE
                           </Badge>
-                        ) : occ.derivedState === "DUE_TODAY" ? (
-                          <Badge tone="delta">Due Today ({occ.dueStr})</Badge>
-                        ) : (
-                          <Badge tone="primary">Upcoming ({occ.dueStr})</Badge>
                         )}
-                        {occ.fundName && <Badge tone="primary">{occ.fundName}</Badge>}
                       </div>
                       <span className="text-xs font-normal text-[var(--muted)] block mt-1 tabular-nums">
-                        {occ.derivedState === "OVERDUE"
-                          ? "Action required: confirm payment or skip"
-                          : "Action: confirm when paid"}{" "}
-                        · Expected {formatINR(occ.expectedAmount)} from {occ.account.name} ·{" "}
-                        {occ.category.name} / {occ.subcategory.name}
+                        {formatShortDueDate(occ.dueStr)} · {formatINR(occ.expectedAmount)}
                       </span>
                     </div>
 
@@ -234,9 +216,6 @@ export default async function RecurringPage({
         <Card>
           <CardHeader>
             <CardTitle>{editing ? `Edit Schedule: ${editing.name}` : "Create Recurring Schedule"}</CardTitle>
-            <CardDescription>
-              Month-end dates (29th, 30th, 31st) retain their original recurrence anchor so February automatically clamps to 28/29 and March restores 31st.
-            </CardDescription>
           </CardHeader>
           <CardContent>
             {!ready && !editing ? (
@@ -358,7 +337,7 @@ export default async function RecurringPage({
                 </label>
 
                 <label className="field">
-                  Reminder Time ({ctx.timezone})
+                  Reminder Time ({timezone})
                   <input
                     name="reminderTime"
                     type="time"
@@ -412,36 +391,30 @@ export default async function RecurringPage({
                     <div className="space-y-1">
                       <div className="flex items-center gap-2 flex-wrap">
                         <CardTitle>{schedule.name}</CardTitle>
-                        <Badge
-                          tone={
-                            schedule.status === "ACTIVE"
-                              ? "credit"
-                              : schedule.status === "PAUSED"
+                        {schedule.status !== "ACTIVE" && (
+                          <Badge
+                            tone={
+                              schedule.status === "PAUSED"
                                 ? "delta"
                                 : schedule.status === "CANCELLED"
                                   ? "debit"
                                   : "neutral"
-                          }
-                        >
-                          {schedule.status}
-                        </Badge>
-                        <Badge tone="neutral">{FREQ_LABELS[schedule.frequency]}</Badge>
-                        {schedule.fundName && <Badge tone="primary">{schedule.fundName}</Badge>}
+                            }
+                          >
+                            {schedule.status}
+                          </Badge>
+                        )}
                       </div>
                       <CardDescription className="text-xs font-normal tabular-nums">
-                        {schedule.fundName ? "Investment SIP schedule" : "Recurring payment schedule"} ·{" "}
+                        {FREQ_LABELS[schedule.frequency]} ·{" "}
                         {formatINR(schedule.amount)} from {schedule.account.name} ({schedule.category.name} /{" "}
-                        {schedule.subcategory.name}) · Day {anchorDay} · Reminder at{" "}
-                        {formatReminderTime(schedule.reminderTime)} (
-                        {schedule.reminderLeadDays === 0
-                          ? "on due date"
-                          : `${schedule.reminderLeadDays} day${schedule.reminderLeadDays === 1 ? "" : "s"} before due`}
-                        )
+                        {schedule.subcategory.name}) · Day {anchorDay}
+                        {schedule.fundName ? ` · ${schedule.fundName}` : ""}
                         {schedule.endDate ? ` · Ends ${fromDbDate(schedule.endDate)}` : ""}
                       </CardDescription>
                       {schedule.status === "PAUSED" && (
                         <p className="text-xs text-[var(--delta)] m-0">
-                          Paused — payment reminders are muted and occurrences cannot be charged until resumed.
+                          Paused — reminders are muted until resumed.
                         </p>
                       )}
                     </div>
@@ -488,7 +461,7 @@ export default async function RecurringPage({
                                 />
                               </label>
                               <p className="text-[11px] text-[var(--muted)] m-0">
-                                Leave blank to automatically schedule the next cycle on or after today ({workspace.todayStr}).
+                                Leave blank to resume on the next due date.
                               </p>
                               <Button type="submit" size="sm" className="w-full">
                                 Resume Schedule
@@ -509,7 +482,7 @@ export default async function RecurringPage({
                             <input type="hidden" name="intent" value="cancel" />
                             <input type="hidden" name="id" value={schedule.id} />
                             <p className="text-xs text-[var(--muted)] m-0">
-                              Cancelling ends this subscription/bill/SIP schedule permanently and cancels all pending occurrences. Historical paid transactions are kept. Note: cancel any bank mandate separately.
+                              Ends this schedule permanently. Past paid entries stay intact.
                             </p>
                             <Button type="submit" variant="destructive" size="sm" className="w-full">
                               Confirm Permanent Cancellation
@@ -528,43 +501,33 @@ export default async function RecurringPage({
                       {schedule.occurrences.map(occ => {
                         const dueStr = fromDbDate(occ.dueDate)
                         const linkedTx = occ.transactions[0]
-                        const stateLabel =
-                          occ.status !== "PENDING"
-                            ? occ.status
-                            : schedule.status === "PAUSED"
-                              ? "ON HOLD (PAUSED)"
-                              : dueStr < workspace.todayStr
-                                ? "OVERDUE"
-                                : dueStr === workspace.todayStr
-                                  ? "DUE TODAY"
-                                  : "UPCOMING"
+                        const isOverdue =
+                          occ.status === "PENDING" &&
+                          schedule.status !== "PAUSED" &&
+                          dueStr < workspace.todayStr
                         return (
                           <div
                             key={occ.id}
                             className="rounded-lg border border-[var(--border)] bg-[var(--surface-elevated)] p-2.5 flex items-center justify-between gap-2"
                           >
                             <div>
-                              <span className="font-mono font-medium block">{dueStr}</span>
-                              <span className="text-[var(--muted)]">
+                              <span className="font-medium block">{formatShortDueDate(dueStr)}</span>
+                              <span className="text-[var(--muted)] tabular-nums">
                                 {linkedTx
                                   ? `Paid ${formatINR(linkedTx.amount)}`
-                                  : `Expected ${formatINR(occ.expectedAmount)}`}
+                                  : formatINR(occ.expectedAmount)}
                               </span>
                             </div>
                             <div className="text-right">
-                              <Badge
-                                tone={
-                                  occ.status === "PAID"
-                                    ? "credit"
-                                    : stateLabel === "OVERDUE"
-                                      ? "debit"
-                                      : stateLabel.includes("DUE") || stateLabel.includes("HOLD")
-                                        ? "delta"
-                                        : "neutral"
-                                }
-                              >
-                                {stateLabel}
-                              </Badge>
+                              {isOverdue ? (
+                                <Badge tone="debit">OVERDUE</Badge>
+                              ) : occ.status === "PAID" ? (
+                                <span className="text-[var(--muted)]">Paid</span>
+                              ) : occ.status === "SKIPPED" ? (
+                                <span className="text-[var(--muted)]">Skipped</span>
+                              ) : schedule.status === "PAUSED" ? (
+                                <span className="text-[var(--muted)]">Paused</span>
+                              ) : null}
                               {linkedTx && (
                                 <Link
                                   href={`/transactions?inspect=${linkedTx.id}`}
@@ -586,6 +549,39 @@ export default async function RecurringPage({
         </div>
           )
         })()}
+      </>
+  )
+}
+
+export default async function RecurringPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | undefined>>
+}) {
+  const ctx = await requireAuthenticatedContext()
+  const query = await searchParams
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-2xl font-bold tracking-tight">Recurring Payments &amp; Reminders</h1>
+        <p className="text-sm font-normal text-[var(--muted)] mt-1">
+          Manage scheduled bills, subscriptions, SIPs, and monthly reminders.
+        </p>
       </div>
+
+      <StatusBanner saved={query.saved} error={query.error} />
+
+      <Suspense
+        fallback={
+          <div className="space-y-6">
+            <ListCardSkeleton rows={4} />
+            <FormCardSkeleton fields={4} />
+          </div>
+        }
+      >
+        <RecurringContent userId={ctx.userId} timezone={ctx.timezone} query={query} />
+      </Suspense>
+    </div>
   )
 }
