@@ -28,6 +28,26 @@ export async function GET(req: NextRequest) {
     fallbackPreset: ctx.preferences.defaultDashboardPeriod,
   })
 
+  if (scope === "insights") {
+    const [categories, cashFlow] = await Promise.all([
+      getCategoryAnalytics({
+        userId: ctx.userId,
+        timezone: ctx.timezone,
+        startDateStr: resolved.startDateStr,
+        endDateStr: resolved.endDateStr,
+        accountId,
+      }),
+      getCashFlowSeries({
+        userId: ctx.userId,
+        timezone: ctx.timezone,
+        startDateStr: resolved.startDateStr,
+        endDateStr: resolved.endDateStr,
+        accountId,
+      }),
+    ])
+    return NextResponse.json({ range: resolved, data: categories, cashFlow })
+  }
+
   if (scope === "categories") {
     const data = await getCategoryAnalytics({
       userId: ctx.userId,

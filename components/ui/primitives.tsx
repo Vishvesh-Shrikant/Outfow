@@ -9,22 +9,22 @@ import { cva, type VariantProps } from "class-variance-authority"
 import { Loader2, X } from "lucide-react"
 import { cn } from "@/lib/utils"
 
-// ---------------- Button ----------------
+// ---------------- Button (36-40px, 8px radius, no glow) ----------------
 
 const buttonVariants = cva(
-  "inline-flex items-center justify-center gap-1.5 rounded-lg text-sm font-semibold transition-all duration-200 disabled:pointer-events-none disabled:opacity-50 cursor-pointer whitespace-nowrap h-10 min-h-[2.5rem] px-3.5 py-2",
+  "inline-flex items-center justify-center gap-1.5 rounded-[8px] text-sm font-medium transition-colors duration-150 disabled:pointer-events-none disabled:opacity-50 cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-[var(--focus-ring)] focus-visible:outline-offset-2",
   {
     variants: {
       variant: {
-        default: "bg-[var(--primary)] text-[var(--primary-fg)] hover:opacity-90",
-        secondary: "bg-[var(--surface-elevated)] text-[var(--text)] border border-[var(--border)] hover:border-[var(--primary)]",
-        ghost: "text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-elevated)]",
-        destructive: "bg-[var(--debit-bg)] text-[var(--debit)] border border-[var(--debit)]/40 hover:bg-[var(--debit)] hover:text-white",
+        default: "bg-[var(--primary)] text-[var(--primary-fg)] hover:bg-[var(--primary-hover)]",
+        secondary: "bg-transparent text-[var(--text)] border border-[var(--border)] hover:bg-[var(--hover-bg)]",
+        ghost: "bg-transparent text-[var(--text-secondary)] hover:text-[var(--text)] hover:bg-[var(--hover-bg)]",
+        destructive: "bg-[var(--debit-bg)] text-[var(--debit)] hover:bg-[var(--debit)] hover:text-white",
       },
       size: {
-        default: "h-10 min-h-[2.5rem] px-3.5 py-2 text-sm",
-        sm: "h-9 min-h-[2.25rem] px-3 py-1.5 text-sm",
-        lg: "h-11 min-h-[2.75rem] px-5 py-2.5 text-base",
+        default: "h-10 px-4 text-sm",
+        sm: "h-9 px-3 text-[13px]",
+        lg: "h-10 px-5 text-sm",
       },
     },
     defaultVariants: {
@@ -69,13 +69,89 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
 )
 Button.displayName = "Button"
 
-// ---------------- Card ----------------
+// ---------------- Page & Section Layout ----------------
+
+export function PageHeader({
+  title,
+  subtitle,
+  actions,
+  className,
+}: {
+  title: React.ReactNode
+  subtitle?: React.ReactNode
+  actions?: React.ReactNode
+  className?: string
+}) {
+  return (
+    <div className={cn("flex flex-wrap items-end justify-between gap-4", className)}>
+      <div className="min-w-0">
+        <h1 className="text-2xl font-semibold tracking-tight leading-tight text-[var(--text)] m-0">
+          {title}
+        </h1>
+        {subtitle && (
+          <p className="text-[13px] text-[var(--muted)] mt-1 mb-0">{subtitle}</p>
+        )}
+      </div>
+      {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+    </div>
+  )
+}
+
+export function Section({ className, ...props }: React.HTMLAttributes<HTMLElement>) {
+  return <section className={cn("space-y-4", className)} {...props} />
+}
+
+export function SectionHeader({
+  title,
+  subtitle,
+  actions,
+  className,
+}: {
+  title: React.ReactNode
+  subtitle?: React.ReactNode
+  actions?: React.ReactNode
+  className?: string
+}) {
+  return (
+    <div className={cn("flex flex-wrap items-baseline justify-between gap-3", className)}>
+      <div className="min-w-0">
+        <h2 className="text-[15px] font-semibold tracking-tight text-[var(--text)] m-0">{title}</h2>
+        {subtitle && <p className="text-xs text-[var(--muted)] mt-0.5 mb-0">{subtitle}</p>}
+      </div>
+      {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+    </div>
+  )
+}
+
+export function EmptyState({
+  message,
+  action,
+  className,
+}: {
+  message: string
+  action?: React.ReactNode
+  className?: string
+}) {
+  return (
+    <div
+      className={cn(
+        "flex flex-col sm:flex-row items-center justify-between gap-3 py-8 border-t border-b border-[var(--border)] text-sm text-[var(--muted)]",
+        className
+      )}
+    >
+      <p className="m-0">{message}</p>
+      {action && <div className="shrink-0">{action}</div>}
+    </div>
+  )
+}
+
+// ---------------- Card (12px radius, background-differentiated, no double border) ----------------
 
 export function Card({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
   return (
     <div
       className={cn(
-        "rounded-xl border border-[var(--border)] bg-[var(--surface)] text-[var(--text)] shadow-xs",
+        "rounded-[12px] bg-[var(--surface)] text-[var(--text)]",
         className
       )}
       {...props}
@@ -84,11 +160,11 @@ export function Card({ className, ...props }: React.HTMLAttributes<HTMLDivElemen
 }
 
 export function CardHeader({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
-  return <div className={cn("flex flex-col gap-1 p-5 pb-3", className)} {...props} />
+  return <div className={cn("flex flex-col gap-1 p-6 pb-3", className)} {...props} />
 }
 
 export function CardTitle({ className, ...props }: React.HTMLAttributes<HTMLHeadingElement>) {
-  return <h2 className={cn("text-base font-semibold tracking-tight leading-snug", className)} {...props} />
+  return <h2 className={cn("text-[15px] font-semibold tracking-tight leading-snug m-0", className)} {...props} />
 }
 
 export function CardDescription({ className, ...props }: React.HTMLAttributes<HTMLParagraphElement>) {
@@ -96,10 +172,10 @@ export function CardDescription({ className, ...props }: React.HTMLAttributes<HT
 }
 
 export function CardContent({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
-  return <div className={cn("p-5 pt-2", className)} {...props} />
+  return <div className={cn("p-6 pt-2", className)} {...props} />
 }
 
-// ---------------- Badge ----------------
+// ---------------- Badge (20px high, ~12% tinted bg, NO border; abnormal states only) ----------------
 
 export function Badge({
   className,
@@ -109,17 +185,17 @@ export function Badge({
   tone?: "neutral" | "credit" | "debit" | "delta" | "primary"
 }) {
   const styles = {
-    neutral: "bg-[var(--surface-elevated)] text-[var(--muted)] border-[var(--border)]",
-    credit: "bg-[var(--credit-bg)] text-[var(--credit)] border-[var(--credit)]/30",
-    debit: "bg-[var(--debit-bg)] text-[var(--debit)] border-[var(--debit)]/30",
-    delta: "bg-[var(--delta-bg)] text-[var(--delta)] border-[var(--delta)]/30",
-    primary: "bg-[var(--primary)]/15 text-[var(--primary)] border-[var(--primary)]/30",
+    neutral: "bg-[var(--surface-elevated)] text-[var(--text-secondary)]",
+    credit: "bg-[var(--credit-bg)] text-[var(--credit)]",
+    debit: "bg-[var(--debit-bg)] text-[var(--debit)]",
+    delta: "bg-[var(--delta-bg)] text-[#EAB308]",
+    primary: "bg-[var(--selected-bg)] text-[var(--primary)]",
   }[tone]
 
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide",
+        "inline-flex h-5 items-center gap-1 rounded-[6px] px-2 text-[11px] font-medium uppercase tracking-wide",
         styles,
         className
       )}
@@ -128,7 +204,48 @@ export function Badge({
   )
 }
 
-// ---------------- Dialog (shadcn/ui Radix Dialog) ----------------
+// ---------------- Toggle Switch (replaces native checkbox) ----------------
+
+export function Toggle({
+  checked,
+  onCheckedChange,
+  name,
+  label,
+  disabled,
+}: {
+  checked: boolean
+  onCheckedChange: (checked: boolean) => void
+  name?: string
+  label: string
+  disabled?: boolean
+}) {
+  return (
+    <label className="inline-flex items-center gap-2.5 text-[13px] text-[var(--text-secondary)] cursor-pointer select-none">
+      {name && <input type="hidden" name={name} value={checked ? "on" : ""} />}
+      <button
+        type="button"
+        role="switch"
+        aria-checked={checked}
+        disabled={disabled}
+        onClick={() => onCheckedChange(!checked)}
+        className={cn(
+          "relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors border-0 p-0.5",
+          checked ? "bg-[var(--primary)]" : "bg-[var(--surface-elevated)]"
+        )}
+      >
+        <span
+          className={cn(
+            "pointer-events-none block h-4 w-4 rounded-full bg-white transition-transform",
+            checked ? "translate-x-4" : "translate-x-0"
+          )}
+        />
+      </button>
+      <span>{label}</span>
+    </label>
+  )
+}
+
+// ---------------- Dialog (Raised surface #181C22) ----------------
 
 export const Dialog = DialogPrimitive.Root
 
@@ -139,10 +256,10 @@ export function DialogContent({
 }: React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content>) {
   return (
     <DialogPrimitive.Portal>
-      <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs" />
+      <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/60" />
       <DialogPrimitive.Content
         className={cn(
-          "fixed left-1/2 top-1/2 z-50 w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6 shadow-2xl max-h-[90vh] overflow-y-auto",
+          "fixed left-1/2 top-1/2 z-50 w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 rounded-[12px] border border-[var(--border)] bg-[var(--surface-elevated)] p-5 sm:p-6 max-h-[90dvh] overflow-y-auto overscroll-contain",
           className
         )}
         {...props}
@@ -150,7 +267,7 @@ export function DialogContent({
         {children}
         <DialogPrimitive.Close
           aria-label="Close"
-          className="absolute right-4 top-4 rounded-md p-1.5 text-[var(--muted)] hover:bg-[var(--surface-elevated)] hover:text-[var(--text)] cursor-pointer"
+          className="absolute right-4 top-4 rounded-[8px] p-1.5 text-[var(--muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--text)] cursor-pointer"
         >
           <X className="h-4 w-4" />
         </DialogPrimitive.Close>
@@ -160,21 +277,59 @@ export function DialogContent({
 }
 
 export function DialogHeader({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
-  return <div className={cn("flex flex-col gap-1.5 mb-4 pr-6", className)} {...props} />
+  return <div className={cn("flex flex-col gap-1 mb-4 pr-6", className)} {...props} />
 }
 
 export function DialogTitle({
   className,
   ...props
 }: React.ComponentPropsWithoutRef<typeof DialogPrimitive.Title>) {
-  return <DialogPrimitive.Title className={cn("text-lg font-semibold", className)} {...props} />
+  return <DialogPrimitive.Title className={cn("text-base font-semibold text-[var(--text)]", className)} {...props} />
 }
 
 export function DialogDescription({
   className,
   ...props
 }: React.ComponentPropsWithoutRef<typeof DialogPrimitive.Description>) {
-  return <DialogPrimitive.Description className={cn("text-sm text-[var(--muted)]", className)} {...props} />
+  return <DialogPrimitive.Description className={cn("text-[13px] text-[var(--muted)]", className)} {...props} />
+}
+
+// ---------------- Sheet (Side panel on desktop, bottom sheet on mobile) ----------------
+
+export const Sheet = DialogPrimitive.Root
+export const SheetTrigger = DialogPrimitive.Trigger
+
+export function SheetContent({
+  className,
+  children,
+  ...props
+}: React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content>) {
+  return (
+    <DialogPrimitive.Portal>
+      <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/60" />
+      <DialogPrimitive.Content
+        className={cn(
+          "fixed z-50 bg-[var(--surface-elevated)] border-[var(--border)] overflow-y-auto overscroll-contain",
+          "inset-x-0 bottom-0 max-h-[90dvh] rounded-t-[16px] border-t px-5 pt-3 pb-[calc(1.5rem+env(safe-area-inset-bottom))]",
+          "sm:inset-y-0 sm:right-0 sm:left-auto sm:bottom-auto sm:h-full sm:max-h-none sm:w-full sm:max-w-md sm:rounded-none sm:border-t-0 sm:border-l sm:p-6",
+          className
+        )}
+        {...props}
+      >
+        <div
+          aria-hidden="true"
+          className="sm:hidden mx-auto mb-3 h-1 w-10 rounded-full bg-[var(--border)]"
+        />
+        {children}
+        <DialogPrimitive.Close
+          aria-label="Close"
+          className="absolute right-4 top-4 rounded-[8px] p-1.5 text-[var(--muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--text)] cursor-pointer"
+        >
+          <X className="h-4 w-4" />
+        </DialogPrimitive.Close>
+      </DialogPrimitive.Content>
+    </DialogPrimitive.Portal>
+  )
 }
 
 // ---------------- Tabs ----------------
@@ -188,7 +343,7 @@ export function TabsList({
   return (
     <TabsPrimitive.List
       className={cn(
-        "inline-flex items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface-elevated)] p-1",
+        "inline-flex items-center gap-1 rounded-[8px] bg-[var(--surface)] p-1 border border-[var(--border)]",
         className
       )}
       {...props}
@@ -203,7 +358,7 @@ export function TabsTrigger({
   return (
     <TabsPrimitive.Trigger
       className={cn(
-        "rounded-md px-3 py-1.5 text-xs font-semibold text-[var(--muted)] transition-colors data-[state=active]:bg-[var(--surface)] data-[state=active]:text-[var(--text)] cursor-pointer",
+        "rounded-[6px] px-3 py-1.5 text-[13px] font-medium text-[var(--text-secondary)] transition-colors data-[state=active]:bg-[var(--surface-elevated)] data-[state=active]:text-[var(--text)] cursor-pointer",
         className
       )}
       {...props}
@@ -218,7 +373,7 @@ export const TabsContent = TabsPrimitive.Content
 export function Skeleton({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
   return (
     <div
-      className={cn("animate-pulse rounded-lg bg-[var(--surface-elevated)]", className)}
+      className={cn("animate-pulse rounded-[8px] bg-[var(--surface-elevated)]", className)}
       {...props}
     />
   )

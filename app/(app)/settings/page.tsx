@@ -9,7 +9,7 @@ import {
 } from "@/app/actions"
 import { PushDeviceManager } from "@/components/push-device-manager"
 import { StatusBanner } from "@/components/status-banner"
-import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/primitives"
+import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, PageHeader } from "@/components/ui/primitives"
 import { ListCardSkeleton } from "@/components/ui/skeletons"
 import { listActiveSessions, requireAuthenticatedContext } from "@/lib/services/auth.service"
 import { getVapidConfig, listUserPushDevices } from "@/lib/services/notifications.service"
@@ -174,22 +174,20 @@ export default async function SettingsPage({
 
   return (
       <div className="space-y-6">
-        <div className="flex flex-wrap items-end justify-between gap-4">
-          <div>
-            <h1 className="text-2xl font-bold tracking-tight">Settings &amp; Preferences</h1>
-            <p className="text-sm text-[var(--muted)] mt-1">
-              Manage profile, notifications, devices, sessions, and data export.
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            <Button asChild variant="secondary" size="sm">
-              <Link href="/accounts">Manage Accounts</Link>
-            </Button>
-            <Button asChild variant="secondary" size="sm">
-              <Link href="/categories">Manage Categories</Link>
-            </Button>
-          </div>
-        </div>
+        <PageHeader
+          title="Settings"
+          subtitle="Manage profile, notifications, devices, sessions, and data export."
+          actions={
+            <>
+              <Button asChild variant="secondary" size="sm">
+                <Link href="/accounts">Accounts</Link>
+              </Button>
+              <Button asChild variant="secondary" size="sm">
+                <Link href="/categories">Categories</Link>
+              </Button>
+            </>
+          }
+        />
 
         <StatusBanner saved={query.saved} error={query.error} />
 

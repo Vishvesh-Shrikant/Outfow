@@ -13,7 +13,8 @@ import { NetWorthHistoryLineChart } from "@/components/charts/wealth-charts"
 import { IdempotencyInput } from "@/components/idempotency-input"
 import { MonthlyValuationModal } from "@/components/monthly-valuation-modal"
 import { StatusBanner } from "@/components/status-banner"
-import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/primitives"
+import { Money } from "@/components/ui/money"
+import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, PageHeader } from "@/components/ui/primitives"
 import { ChartCardSkeleton, ListCardSkeleton, MetricGridSkeleton } from "@/components/ui/skeletons"
 import { requireAuthenticatedContext } from "@/lib/services/auth.service"
 import { LIABILITY_TYPE_LABELS, listLiabilitiesWithLatest } from "@/lib/services/liabilities.service"
@@ -21,6 +22,18 @@ import { getMonthlyValuationPopupData } from "@/lib/services/monthly-valuation.s
 import { getNetWorthWorkspace } from "@/lib/services/net-worth.service"
 import { localMonthKey, localToday } from "@/lib/timezone"
 import { formatINR } from "@/lib/utils"
+
+async function MonthlyUpdateHeaderTrigger({
+  userId,
+  timezone,
+}: {
+  userId: string
+  timezone: string
+}) {
+  const popupData = await getMonthlyValuationPopupData(userId, timezone, { forceLoad: true })
+  if (!popupData) return null
+  return <MonthlyValuationModal data={popupData} autoOpen={false} triggerLabel="Monthly Update" />
+}
 
 async function NetWorthOverviewSection({
   userId,
@@ -31,21 +44,13 @@ async function NetWorthOverviewSection({
   timezone: string
   period: string
 }) {
-  const [nw, popupData] = await Promise.all([
-    getNetWorthWorkspace(userId, timezone, { period }),
-    getMonthlyValuationPopupData(userId, timezone, { forceLoad: true }),
-  ])
+  const nw = await getNetWorthWorkspace(userId, timezone, { period })
 
   const { current, latestCompletedSnapshot, monthlyChange, chartSeries, historyRows } = nw
   const nwIsNeg = current.netWorth.startsWith("-")
 
   return (
     <div className="space-y-6">
-      {popupData && (
-        <div className="flex justify-end -mt-2">
-          <MonthlyValuationModal data={popupData} autoOpen={false} triggerLabel="Monthly Update" />
-        </div>
-      )}
 
       <Card>
         <CardContent className="pt-4">
@@ -78,69 +83,51 @@ async function NetWorthOverviewSection({
         </CardContent>
       </Card>
 
-      {/* Summary Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 tabular-nums">
-        <Card>
-          <CardHeader className="pb-1">
-            <CardDescription>Net worth</CardDescription>
-            <CardTitle
-              className={`text-2xl font-bold flex items-baseline gap-1.5 ${nwIsNeg ? "text-[var(--debit)]" : "text-[var(--credit)]"}`}
-            >
-              <span>{formatINR(current.netWorth)}</span>
+      {/* Headline Net Worth */}
+      <div className="rounded-[12px] bg-[var(--surface)] p-6 space-y-5">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <p className="text-[13px] font-medium text-[var(--text-secondary)] m-0">Net worth</p>
+            <div className="mt-1.5 flex items-baseline gap-2">
+              <Money
+                value={current.netWorth}
+                className="text-3xl sm:text-4xl font-semibold tracking-tight"
+              />
               {current.completenessStatus !== "COMPLETE" && (
-                <span className="text-xs font-normal text-[var(--muted)]">est.</span>
+                <span className="text-xs text-[var(--muted)]">est.</span>
               )}
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="text-xs text-[var(--muted)]">
-            {monthlyChange ? (
-              <span>
+            </div>
+            {monthlyChange && (
+              <p className="text-xs text-[var(--muted)] mt-1 mb-0 tabular-nums">
                 {formatINR(monthlyChange.absoluteDiff, { signed: true })}
                 {monthlyChange.percentChange !== null ? ` (${monthlyChange.percentChange}%)` : ""} vs prev mo
-              </span>
-            ) : (
-              <span>—</span>
+              </p>
             )}
-          </CardContent>
-        </Card>
+          </div>
+          {latestCompletedSnapshot && (
+            <div className="text-right">
+              <span className="text-xs text-[var(--muted)] block">
+                Last completed ({latestCompletedSnapshot.monthKey})
+              </span>
+              <Money value={latestCompletedSnapshot.netWorth} className="text-lg font-semibold" />
+            </div>
+          )}
+        </div>
 
-        <Card>
-          <CardHeader className="pb-1">
-            <CardDescription>Total Assets</CardDescription>
-            <CardTitle className="text-2xl font-bold text-[var(--credit)]">
-              {formatINR(current.totalAssets)}
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="text-xs text-[var(--muted)]">
-            Accounts {formatINR(current.accountAssets)} · Investments {formatINR(current.investmentAssets)}
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader className="pb-1">
-            <CardDescription>Total Liabilities</CardDescription>
-            <CardTitle className="text-2xl font-bold text-[var(--debit)]">
-              {formatINR(current.totalLiabilities)}
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="text-xs text-[var(--muted)]">
-            Cards {formatINR(current.creditCardLiabilities)} · Loans/Other {formatINR(current.manualLiabilities)}
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader className="pb-1">
-            <CardDescription>Latest Completed Snapshot</CardDescription>
-            <CardTitle className="text-xl font-bold">
-              {latestCompletedSnapshot ? formatINR(latestCompletedSnapshot.netWorth) : "—"}
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="text-xs text-[var(--muted)]">
-            {latestCompletedSnapshot
-              ? `${latestCompletedSnapshot.monthKey} (${latestCompletedSnapshot.completenessStatus})`
-              : "No completed month snapshot yet"}
-          </CardContent>
-        </Card>
+        <div className="pt-4 border-t border-[var(--border)] flex flex-wrap items-center gap-x-8 gap-y-2 text-sm">
+          <div className="flex items-baseline gap-2">
+            <span className="text-[13px] text-[var(--muted)]">Assets</span>
+            <Money value={current.totalAssets} tone="credit" className="font-medium" />
+          </div>
+          <div className="flex items-baseline gap-2">
+            <span className="text-[13px] text-[var(--muted)]">Liabilities</span>
+            <Money
+              value={current.totalLiabilities}
+              tone={Number(current.totalLiabilities) > 0 ? "debit" : "neutral"}
+              className="font-medium"
+            />
+          </div>
+        </div>
       </div>
 
       {/* Net Worth History Chart */}
@@ -480,24 +467,24 @@ export default async function NetWorthPage({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">Net Worth &amp; Liabilities</h1>
-          <p className="text-sm text-[var(--muted)] mt-1">
-            Assets minus liabilities across your accounts, investments, and loans.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <form action={recomputeNetWorthSnapshotAction}>
-            <input type="hidden" name="month" value={curMonth} />
-            <Button type="submit" variant="secondary" size="sm">
-              <RefreshCw className="h-3.5 w-3.5" />
-              Refresh Snapshot
-            </Button>
-          </form>
-        </div>
-      </div>
+      <PageHeader
+        title="Net Worth"
+        subtitle="Assets minus liabilities across your accounts, investments, and loans."
+        actions={
+          <>
+            <Suspense fallback={null}>
+              <MonthlyUpdateHeaderTrigger userId={ctx.userId} timezone={ctx.timezone} />
+            </Suspense>
+            <form action={recomputeNetWorthSnapshotAction}>
+              <input type="hidden" name="month" value={curMonth} />
+              <Button type="submit" variant="secondary" size="sm">
+                <RefreshCw className="h-3.5 w-3.5" />
+                Refresh snapshot
+              </Button>
+            </form>
+          </>
+        }
+      />
 
       <StatusBanner saved={query.saved} error={query.error} />
 

@@ -1,7 +1,7 @@
 import { Suspense } from "react"
 import { Sparkles } from "lucide-react"
 import { acknowledgeRecapAction } from "@/app/actions"
-import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/primitives"
+import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, PageHeader } from "@/components/ui/primitives"
 import { ListCardSkeleton } from "@/components/ui/skeletons"
 import { requireAuthenticatedContext } from "@/lib/services/auth.service"
 import { getDashboardRecapState } from "@/lib/services/recaps.service"
@@ -217,12 +217,10 @@ export default async function RecapsPage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight">Monthly Financial Recaps</h1>
-        <p className="text-sm text-[var(--muted)] mt-1">
-          Monthly cash-flow summaries for completed calendar months.
-        </p>
-      </div>
+      <PageHeader
+        title="Recap"
+        subtitle="Monthly cash-flow summaries for completed calendar months."
+      />
 
       <Suspense fallback={<ListCardSkeleton rows={6} />}>
         <RecapsContent userId={ctx.userId} timezone={ctx.timezone} currency={ctx.currency} />

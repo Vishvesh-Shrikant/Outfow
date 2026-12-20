@@ -4,7 +4,7 @@ import { CategoryDirection } from "@prisma/client"
 import { Archive, ArchiveRestore, Edit3, FolderKanban, Plus } from "lucide-react"
 import { archiveCategory, saveCategory } from "@/app/actions"
 import { StatusBanner } from "@/components/status-banner"
-import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/primitives"
+import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, PageHeader } from "@/components/ui/primitives"
 import { FormCardSkeleton, ListCardSkeleton } from "@/components/ui/skeletons"
 import { requireAuthenticatedContext } from "@/lib/services/auth.service"
 import { listCategories } from "@/lib/services/categories.service"
@@ -278,17 +278,15 @@ export default async function CategoriesPage({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">Categories &amp; Subcategories</h1>
-          <p className="text-sm text-[var(--muted)] mt-1">
-            Organize income and spending into categories and subcategories.
-          </p>
-        </div>
-        <Button asChild variant="secondary" size="sm">
-          <Link href="/analytics">Category Analytics →</Link>
-        </Button>
-      </div>
+      <PageHeader
+        title="Categories"
+        subtitle="Organize income and spending into categories and subcategories."
+        actions={
+          <Button asChild variant="secondary" size="sm">
+            <Link href="/analytics">Insights →</Link>
+          </Button>
+        }
+      />
 
       <StatusBanner saved={query.saved} error={query.error} />
 
