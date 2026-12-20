@@ -1,12 +1,10 @@
 import Link from "next/link"
 import {
   MobileBottomNav,
-  MobileBottomNav,
   OfflineBanner,
   PrimaryNav,
   type PrimaryNavItem,
   SectionSubNav,
-  UserMenu,
   UserMenu,
 } from "@/components/app-shell-controls"
 
@@ -34,7 +32,6 @@ const NAV_ITEMS: PrimaryNavItem[] = [
     href: "/investments",
     label: "Wealth",
     iconKey: "wealth",
-    iconKey: "wealth",
     subItems: [
       { href: "/investments", label: "Investments" },
       { href: "/net-worth", label: "Net Worth" },
@@ -43,7 +40,6 @@ const NAV_ITEMS: PrimaryNavItem[] = [
   {
     href: "/analytics",
     label: "Insights",
-    iconKey: "insights",
     iconKey: "insights",
     subItems: [
       { href: "/analytics", label: "Analytics" },
@@ -57,7 +53,6 @@ export function AppShell({
   userName,
   timezone,
   initialTheme = "DARK",
-  initialTheme = "DARK",
   syncedAtIso,
   logoutAction,
 }: {
@@ -69,11 +64,9 @@ export function AppShell({
   logoutAction: () => Promise<void>
 }) {
   const syncedTimeLabel = new Intl.DateTimeFormat("en-IN", {
-  const syncedTimeLabel = new Intl.DateTimeFormat("en-IN", {
     timeZone: timezone,
     hour: "2-digit",
     minute: "2-digit",
-    hour12: true,
     hour12: true,
   }).format(new Date(syncedAtIso))
 
@@ -100,17 +93,8 @@ export function AppShell({
             </Link>
 
             <PrimaryNav items={NAV_ITEMS} />
-            </Link>
-
-            <PrimaryNav items={NAV_ITEMS} />
           </div>
 
-          <UserMenu
-            userName={userName || "Account"}
-            syncedTimeLabel={syncedTimeLabel}
-            initialTheme={initialTheme}
-            logoutAction={logoutAction}
-          />
           <UserMenu
             userName={userName || "Account"}
             syncedTimeLabel={syncedTimeLabel}
@@ -121,13 +105,9 @@ export function AppShell({
       </header>
 
       <main className="mx-auto w-full max-w-6xl flex-1 px-4 pt-6 pb-[calc(6rem+env(safe-area-inset-bottom))] sm:px-6 md:pb-12">
-      <main className="mx-auto w-full max-w-6xl flex-1 px-4 pt-6 pb-[calc(6rem+env(safe-area-inset-bottom))] sm:px-6 md:pb-12">
         <SectionSubNav items={NAV_ITEMS} />
         {children}
-        {children}
       </main>
-
-      <MobileBottomNav items={NAV_ITEMS} />
 
       <MobileBottomNav items={NAV_ITEMS} />
     </div>

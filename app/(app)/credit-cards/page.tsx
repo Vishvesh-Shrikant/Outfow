@@ -11,8 +11,6 @@ import { IdempotencyInput } from "@/components/idempotency-input"
 import { StatusBanner } from "@/components/status-banner"
 import { Money } from "@/components/ui/money"
 import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, PageHeader } from "@/components/ui/primitives"
-import { Money } from "@/components/ui/money"
-import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, PageHeader } from "@/components/ui/primitives"
 import { FormCardSkeleton, ListCardSkeleton, MetricGridSkeleton } from "@/components/ui/skeletons"
 import { db } from "@/lib/db"
 import { requireAuthenticatedContext } from "@/lib/services/auth.service"
@@ -386,15 +384,6 @@ export default async function CreditCardsPage({
 
   return (
     <div className="space-y-6">
-      <PageHeader
-        title="Credit Cards"
-        subtitle="Track balances, billing cycles, statements, and repayments."
-        actions={
-          <Button asChild size="sm">
-            <Link href="/transactions?add=1">Record purchase</Link>
-          </Button>
-        }
-      />
       <PageHeader
         title="Credit Cards"
         subtitle="Track balances, billing cycles, statements, and repayments."

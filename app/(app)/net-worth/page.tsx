@@ -15,8 +15,6 @@ import { MonthlyValuationModal } from "@/components/monthly-valuation-modal"
 import { StatusBanner } from "@/components/status-banner"
 import { Money } from "@/components/ui/money"
 import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, PageHeader } from "@/components/ui/primitives"
-import { Money } from "@/components/ui/money"
-import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, PageHeader } from "@/components/ui/primitives"
 import { ChartCardSkeleton, ListCardSkeleton, MetricGridSkeleton } from "@/components/ui/skeletons"
 import { requireAuthenticatedContext } from "@/lib/services/auth.service"
 import { LIABILITY_TYPE_LABELS, listLiabilitiesWithLatest } from "@/lib/services/liabilities.service"
@@ -24,18 +22,6 @@ import { getMonthlyValuationPopupData } from "@/lib/services/monthly-valuation.s
 import { getNetWorthWorkspace } from "@/lib/services/net-worth.service"
 import { localMonthKey, localToday } from "@/lib/timezone"
 import { formatINR } from "@/lib/utils"
-
-async function MonthlyUpdateHeaderTrigger({
-  userId,
-  timezone,
-}: {
-  userId: string
-  timezone: string
-}) {
-  const popupData = await getMonthlyValuationPopupData(userId, timezone, { forceLoad: true })
-  if (!popupData) return null
-  return <MonthlyValuationModal data={popupData} autoOpen={false} triggerLabel="Monthly Update" />
-}
 
 async function MonthlyUpdateHeaderTrigger({
   userId,
@@ -58,7 +44,6 @@ async function NetWorthOverviewSection({
   timezone: string
   period: string
 }) {
-  const nw = await getNetWorthWorkspace(userId, timezone, { period })
   const nw = await getNetWorthWorkspace(userId, timezone, { period })
 
   const { current, latestCompletedSnapshot, monthlyChange, chartSeries, historyRows } = nw
@@ -111,23 +96,12 @@ async function NetWorthOverviewSection({
               />
               {current.completenessStatus !== "COMPLETE" && (
                 <span className="text-xs text-[var(--muted)]">est.</span>
-                <span className="text-xs text-[var(--muted)]">est.</span>
               )}
-            </div>
-            {monthlyChange && (
-              <p className="text-xs text-[var(--muted)] mt-1 mb-0 tabular-nums">
             </div>
             {monthlyChange && (
               <p className="text-xs text-[var(--muted)] mt-1 mb-0 tabular-nums">
                 {formatINR(monthlyChange.absoluteDiff, { signed: true })}
                 {monthlyChange.percentChange !== null ? ` (${monthlyChange.percentChange}%)` : ""} vs prev mo
-              </p>
-            )}
-          </div>
-          {latestCompletedSnapshot && (
-            <div className="text-right">
-              <span className="text-xs text-[var(--muted)] block">
-                Last completed ({latestCompletedSnapshot.monthKey})
               </p>
             )}
           </div>

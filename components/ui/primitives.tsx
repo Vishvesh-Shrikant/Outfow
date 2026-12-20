@@ -10,7 +10,6 @@ import { Loader2, X } from "lucide-react"
 import { cn } from "@/lib/utils"
 
 // ---------------- Button (36-40px, 8px radius, no glow) ----------------
-// ---------------- Button (36-40px, 8px radius, no glow) ----------------
 
 const buttonVariants = cva(
   "inline-flex items-center justify-center gap-1.5 rounded-[8px] text-sm font-medium transition-all duration-150 active:scale-[0.98] disabled:pointer-events-none disabled:opacity-50 cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-[var(--focus-ring)] focus-visible:outline-offset-2",
@@ -21,15 +20,8 @@ const buttonVariants = cva(
         secondary: "bg-transparent text-[var(--text)] border border-[var(--border)] hover:bg-[var(--hover-bg)]",
         ghost: "bg-transparent text-[var(--text-secondary)] hover:text-[var(--text)] hover:bg-[var(--hover-bg)]",
         destructive: "bg-[var(--debit-bg)] text-[var(--debit)] hover:bg-[var(--debit)] hover:text-white",
-        default: "bg-[var(--primary)] text-[var(--primary-fg)] hover:bg-[var(--primary-hover)]",
-        secondary: "bg-transparent text-[var(--text)] border border-[var(--border)] hover:bg-[var(--hover-bg)]",
-        ghost: "bg-transparent text-[var(--text-secondary)] hover:text-[var(--text)] hover:bg-[var(--hover-bg)]",
-        destructive: "bg-[var(--debit-bg)] text-[var(--debit)] hover:bg-[var(--debit)] hover:text-white",
       },
       size: {
-        default: "h-10 px-4 text-sm",
-        sm: "h-9 px-3 text-[13px]",
-        lg: "h-10 px-5 text-sm",
         default: "h-10 px-4 text-sm",
         sm: "h-9 px-3 text-[13px]",
         lg: "h-10 px-5 text-sm",
@@ -234,7 +226,6 @@ export function Card({ className, ...props }: React.HTMLAttributes<HTMLDivElemen
     <div
       className={cn(
         "rounded-[12px] bg-[var(--surface)] text-[var(--text)]",
-        "rounded-[12px] bg-[var(--surface)] text-[var(--text)]",
         className
       )}
       {...props}
@@ -244,11 +235,9 @@ export function Card({ className, ...props }: React.HTMLAttributes<HTMLDivElemen
 
 export function CardHeader({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
   return <div className={cn("flex flex-col gap-1 p-6 pb-3", className)} {...props} />
-  return <div className={cn("flex flex-col gap-1 p-6 pb-3", className)} {...props} />
 }
 
 export function CardTitle({ className, ...props }: React.HTMLAttributes<HTMLHeadingElement>) {
-  return <h2 className={cn("text-[15px] font-semibold tracking-tight leading-snug m-0", className)} {...props} />
   return <h2 className={cn("text-[15px] font-semibold tracking-tight leading-snug m-0", className)} {...props} />
 }
 
@@ -258,10 +247,8 @@ export function CardDescription({ className, ...props }: React.HTMLAttributes<HT
 
 export function CardContent({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
   return <div className={cn("p-6 pt-2", className)} {...props} />
-  return <div className={cn("p-6 pt-2", className)} {...props} />
 }
 
-// ---------------- Badge (20px high, ~12% tinted bg, NO border; abnormal states only) ----------------
 // ---------------- Badge (20px high, ~12% tinted bg, NO border; abnormal states only) ----------------
 
 export function Badge({
@@ -277,17 +264,11 @@ export function Badge({
     debit: "bg-[var(--debit-bg)] text-[var(--debit)]",
     delta: "bg-[var(--delta-bg)] text-[#EAB308]",
     primary: "bg-[var(--selected-bg)] text-[var(--primary)]",
-    neutral: "bg-[var(--surface-elevated)] text-[var(--text-secondary)]",
-    credit: "bg-[var(--credit-bg)] text-[var(--credit)]",
-    debit: "bg-[var(--debit-bg)] text-[var(--debit)]",
-    delta: "bg-[var(--delta-bg)] text-[#EAB308]",
-    primary: "bg-[var(--selected-bg)] text-[var(--primary)]",
   }[tone]
 
   return (
     <span
       className={cn(
-        "inline-flex h-5 items-center gap-1 rounded-[6px] px-2 text-[11px] font-medium uppercase tracking-wide",
         "inline-flex h-5 items-center gap-1 rounded-[6px] px-2 text-[11px] font-medium uppercase tracking-wide",
         styles,
         className
@@ -297,48 +278,6 @@ export function Badge({
   )
 }
 
-// ---------------- Toggle Switch (replaces native checkbox) ----------------
-
-export function Toggle({
-  checked,
-  onCheckedChange,
-  name,
-  label,
-  disabled,
-}: {
-  checked: boolean
-  onCheckedChange: (checked: boolean) => void
-  name?: string
-  label: string
-  disabled?: boolean
-}) {
-  return (
-    <label className="inline-flex items-center gap-2.5 text-[13px] text-[var(--text-secondary)] cursor-pointer select-none">
-      {name && <input type="hidden" name={name} value={checked ? "on" : ""} />}
-      <button
-        type="button"
-        role="switch"
-        aria-checked={checked}
-        disabled={disabled}
-        onClick={() => onCheckedChange(!checked)}
-        className={cn(
-          "relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors border-0 p-0.5",
-          checked ? "bg-[var(--primary)]" : "bg-[var(--surface-elevated)]"
-        )}
-      >
-        <span
-          className={cn(
-            "pointer-events-none block h-4 w-4 rounded-full bg-white transition-transform",
-            checked ? "translate-x-4" : "translate-x-0"
-          )}
-        />
-      </button>
-      <span>{label}</span>
-    </label>
-  )
-}
-
-// ---------------- Dialog (Raised surface #181C22) ----------------
 // ---------------- Toggle Switch (replaces native checkbox) ----------------
 
 export function Toggle({
@@ -403,7 +342,6 @@ export function DialogContent({
         <DialogPrimitive.Close
           aria-label="Close"
           className="absolute right-4 top-4 rounded-[8px] p-1.5 text-[var(--muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--text)] cursor-pointer"
-          className="absolute right-4 top-4 rounded-[8px] p-1.5 text-[var(--muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--text)] cursor-pointer"
         >
           <X className="h-4 w-4" />
         </DialogPrimitive.Close>
@@ -414,14 +352,12 @@ export function DialogContent({
 
 export function DialogHeader({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
   return <div className={cn("flex flex-col gap-1 mb-4 pr-6", className)} {...props} />
-  return <div className={cn("flex flex-col gap-1 mb-4 pr-6", className)} {...props} />
 }
 
 export function DialogTitle({
   className,
   ...props
 }: React.ComponentPropsWithoutRef<typeof DialogPrimitive.Title>) {
-  return <DialogPrimitive.Title className={cn("text-base font-semibold text-[var(--text)]", className)} {...props} />
   return <DialogPrimitive.Title className={cn("text-base font-semibold text-[var(--text)]", className)} {...props} />
 }
 
@@ -482,7 +418,6 @@ export function TabsList({
     <TabsPrimitive.List
       className={cn(
         "inline-flex items-center gap-1 rounded-[8px] bg-[var(--surface)] p-1 border border-[var(--border)]",
-        "inline-flex items-center gap-1 rounded-[8px] bg-[var(--surface)] p-1 border border-[var(--border)]",
         className
       )}
       {...props}
@@ -498,7 +433,6 @@ export function TabsTrigger({
     <TabsPrimitive.Trigger
       className={cn(
         "rounded-[6px] px-3 py-1.5 text-[13px] font-medium text-[var(--text-secondary)] transition-colors data-[state=active]:bg-[var(--surface-elevated)] data-[state=active]:text-[var(--text)] cursor-pointer",
-        "rounded-[6px] px-3 py-1.5 text-[13px] font-medium text-[var(--text-secondary)] transition-colors data-[state=active]:bg-[var(--surface-elevated)] data-[state=active]:text-[var(--text)] cursor-pointer",
         className
       )}
       {...props}
@@ -513,7 +447,6 @@ export const TabsContent = TabsPrimitive.Content
 export function Skeleton({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
   return (
     <div
-      className={cn("animate-pulse rounded-[8px] bg-[var(--surface-elevated)]", className)}
       className={cn("animate-pulse rounded-[8px] bg-[var(--surface-elevated)]", className)}
       {...props}
     />

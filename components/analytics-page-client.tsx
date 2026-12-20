@@ -5,20 +5,8 @@ import { useCallback, useState } from "react"
 import {
   CategoryOverviewChartCard,
   MonthlyDeltaLineChartCard,
-  MonthlyDeltaLineChartCard,
   MultiCategoryTrendChart,
 } from "@/components/charts/financial-charts"
-import { CustomSelect } from "@/components/ui/custom-select"
-import { Money } from "@/components/ui/money"
-import {
-  Button,
-  EmptyState,
-  PageHeader,
-  Section,
-  SectionHeader,
-  Skeleton,
-} from "@/components/ui/primitives"
-import { LedgerTableSkeleton } from "@/components/ui/skeletons"
 import { CustomSelect } from "@/components/ui/custom-select"
 import { Money } from "@/components/ui/money"
 import {
@@ -34,15 +22,9 @@ import type {
   AnalyticsPreset,
   CategoryBreakdownItem,
   MonthlySeriesPoint,
-  MonthlySeriesPoint,
 } from "@/lib/services/analytics.service"
 import { formatINR, type ComparisonMetric } from "@/lib/utils"
 
-export interface CashFlowDeltaPayload {
-  series: MonthlySeriesPoint[]
-  averageMonthlyDeltaNumber: number
-  averageMonthlyDelta: string
-}
 export interface CashFlowDeltaPayload {
   series: MonthlySeriesPoint[]
   averageMonthlyDeltaNumber: number
@@ -62,10 +44,7 @@ export interface CategoryAnalyticsPayload {
     topDebitCategories: Array<{ id: string; name: string; color: string }>
   }
   cashFlow?: CashFlowDeltaPayload
-  cashFlow?: CashFlowDeltaPayload
 }
-
-const analyticsCache = new Map<string, CategoryAnalyticsPayload>()
 
 const analyticsCache = new Map<string, CategoryAnalyticsPayload>()
 
@@ -78,37 +57,23 @@ function ComparisonDelta({ metric }: { metric: ComparisonMetric }) {
   const pctNum = metric.percentChange !== null ? Math.abs(Number(metric.percentChange)) : null
 
   if (diffNum < 0) {
-  if (diffNum < 0) {
     return (
       <span className="inline-flex items-center justify-end gap-1 text-[var(--credit)] font-medium">
         <span>↓ {formatINR(Math.abs(diffNum))}</span>
-        {pctNum !== null && <span className="text-[11px]">({pctNum.toFixed(0)}%)</span>}
         {pctNum !== null && <span className="text-[11px]">({pctNum.toFixed(0)}%)</span>}
       </span>
     )
   }
 
-  if (diffNum > 0) {
   if (diffNum > 0) {
     return (
       <span className="inline-flex items-center justify-end gap-1 text-[var(--debit)] font-medium">
         <span>↑ {formatINR(diffNum)}</span>
         {pctNum !== null && <span className="text-[11px]">({pctNum.toFixed(0)}%)</span>}
-        {pctNum !== null && <span className="text-[11px]">({pctNum.toFixed(0)}%)</span>}
       </span>
     )
   }
 
-  return <span className="text-[var(--muted)]">—</span>
-}
-
-const PRESETS: Array<{ value: AnalyticsPreset; label: string }> = [
-  { value: "LAST_3_MONTHS", label: "3M" },
-  { value: "LAST_6_MONTHS", label: "6M" },
-  { value: "LAST_12_MONTHS", label: "12M" },
-  { value: "ALL_TIME", label: "All" },
-  { value: "CUSTOM", label: "Custom" },
-]
   return <span className="text-[var(--muted)]">—</span>
 }
 
@@ -125,7 +90,6 @@ export function AnalyticsPageClient({
   initialRange,
   initialAnalytics,
   initialCashFlow,
-  initialCashFlow,
   initialAccountId = "",
 }: {
   accounts: Array<{ id: string; name: string }>
@@ -135,7 +99,6 @@ export function AnalyticsPageClient({
     endDateStr: string
   }
   initialAnalytics: CategoryAnalyticsPayload["data"]
-  initialCashFlow: CashFlowDeltaPayload
   initialCashFlow: CashFlowDeltaPayload
   initialAccountId?: string
 }) {
@@ -147,14 +110,12 @@ export function AnalyticsPageClient({
   const [range, setRange] = useState(initialRange)
   const [analytics, setAnalytics] = useState(initialAnalytics)
   const [cashFlow, setCashFlow] = useState<CashFlowDeltaPayload>(initialCashFlow)
-  const [cashFlow, setCashFlow] = useState<CashFlowDeltaPayload>(initialCashFlow)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   const fetchAnalytics = useCallback(
     async (nextPreset: AnalyticsPreset, nextStart: string, nextEnd: string, nextAccountId: string) => {
       if (nextPreset === "CUSTOM" && (!nextStart || !nextEnd)) return
-      const qs = new URLSearchParams({ scope: "insights", preset: nextPreset })
       const qs = new URLSearchParams({ scope: "insights", preset: nextPreset })
       if (nextPreset === "CUSTOM") {
         qs.set("startDate", nextStart)
@@ -168,7 +129,6 @@ export function AnalyticsPageClient({
         setRange(cached.range)
         setAnalytics(cached.data)
         if (cached.cashFlow) setCashFlow(cached.cashFlow)
-        if (cached.cashFlow) setCashFlow(cached.cashFlow)
       } else {
         setLoading(true)
       }
@@ -180,7 +140,6 @@ export function AnalyticsPageClient({
         analyticsCache.set(cacheKey, json)
         setRange(json.range)
         setAnalytics(json.data)
-        if (json.cashFlow) setCashFlow(json.cashFlow)
         if (json.cashFlow) setCashFlow(json.cashFlow)
 
         const urlParams = new URLSearchParams()
@@ -202,7 +161,6 @@ export function AnalyticsPageClient({
     []
   )
 
-  function handlePresetSelect(nextPreset: AnalyticsPreset) {
   function handlePresetSelect(nextPreset: AnalyticsPreset) {
     setPreset(nextPreset)
     if (nextPreset !== "CUSTOM") {
@@ -236,66 +194,7 @@ export function AnalyticsPageClient({
                 )
               })}
             </div>
-    <div className="space-y-10">
-      <PageHeader
-        title="Insights"
-        subtitle={`${range.startDateStr} to ${range.endDateStr}`}
-        actions={
-          <div className="flex flex-col sm:flex-row sm:items-center gap-2 w-full sm:w-auto">
-            <div className="inline-flex items-center justify-between sm:justify-start rounded-[8px] bg-[var(--surface)] p-1 border border-[var(--border)] overflow-x-auto scrollbar-none">
-              {PRESETS.map(p => {
-                const active = preset === p.value
-                return (
-                  <button
-                    key={p.value}
-                    type="button"
-                    onClick={() => handlePresetSelect(p.value)}
-                    className={`rounded-[6px] px-2.5 py-1.5 sm:py-1 text-xs font-medium transition-colors whitespace-nowrap ${
-                      active
-                        ? "bg-[var(--surface-elevated)] text-[var(--text)]"
-                        : "text-[var(--text-secondary)] hover:text-[var(--text)]"
-                    }`}
-                  >
-                    {p.label}
-                  </button>
-                )
-              })}
-            </div>
 
-            <div className="w-full sm:w-44">
-              <CustomSelect
-                value={accountId}
-                onValueChange={nextAcc => {
-                  setAccountId(nextAcc)
-                  if (preset !== "CUSTOM") {
-                    fetchAnalytics(preset, startDate, endDate, nextAcc)
-                  }
-                }}
-                options={[
-                  { value: "", label: "All accounts" },
-                  ...accounts.map(a => ({ value: a.id, label: a.name })),
-                ]}
-              />
-            </div>
-          </div>
-        }
-      />
-
-      {preset === "CUSTOM" && (
-        <form
-          onSubmit={e => {
-            e.preventDefault()
-            fetchAnalytics("CUSTOM", startDate, endDate, accountId)
-          }}
-          className="flex flex-wrap items-end gap-3"
-        >
-          <label className="field flex-1 sm:flex-none sm:w-44">
-            Start date
-            <input type="date" value={startDate} onChange={e => setStartDate(e.target.value)} />
-          </label>
-          <label className="field flex-1 sm:flex-none sm:w-44">
-            End date
-            <input type="date" value={endDate} onChange={e => setEndDate(e.target.value)} />
             <div className="w-full sm:w-44">
               <CustomSelect
                 value={accountId}
@@ -333,19 +232,13 @@ export function AnalyticsPageClient({
           </label>
           <Button type="submit" size="sm" disabled={loading}>
             Apply
-            Apply
           </Button>
         </form>
       )}
 
       {error && <p className="text-sm text-[var(--debit)] m-0">{error}</p>}
 
-      {error && <p className="text-sm text-[var(--debit)] m-0">{error}</p>}
-
       {loading ? (
-        <div className="space-y-8">
-          <Skeleton className="h-64 w-full" />
-          <LedgerTableSkeleton rows={6} />
         <div className="space-y-8">
           <Skeleton className="h-64 w-full" />
           <LedgerTableSkeleton rows={6} />
@@ -364,12 +257,6 @@ export function AnalyticsPageClient({
               initialItems={analytics.credits.items}
             />
           </div>
-
-          <MonthlyDeltaLineChartCard
-            initialSeries={cashFlow.series}
-            initialAverageNumber={cashFlow.averageMonthlyDeltaNumber}
-            initialAverageExact={cashFlow.averageMonthlyDelta}
-          />
 
           <MonthlyDeltaLineChartCard
             initialSeries={cashFlow.series}
