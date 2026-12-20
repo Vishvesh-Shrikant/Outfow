@@ -318,13 +318,15 @@ export default async function SettingsPage({
             </div>
           }
         >
-          <DevicesAndSessionsSection
-            userId={ctx.userId}
-            timezone={ctx.timezone}
-            sessionToken={ctx.sessionToken}
-            vapidPublicKey={vapid.publicKey}
-            vapidConfigured={vapid.configured}
-          />
+          <div className="outflow-reveal">
+            <DevicesAndSessionsSection
+              userId={ctx.userId}
+              timezone={ctx.timezone}
+              sessionToken={ctx.sessionToken}
+              vapidPublicKey={vapid.publicKey}
+              vapidConfigured={vapid.configured}
+            />
+          </div>
         </Suspense>
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">

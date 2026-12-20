@@ -223,7 +223,9 @@ export default async function RecapsPage() {
       />
 
       <Suspense fallback={<ListCardSkeleton rows={6} />}>
-        <RecapsContent userId={ctx.userId} timezone={ctx.timezone} currency={ctx.currency} />
+        <div className="space-y-6 outflow-reveal">
+          <RecapsContent userId={ctx.userId} timezone={ctx.timezone} currency={ctx.currency} />
+        </div>
       </Suspense>
     </div>
   )

@@ -133,7 +133,7 @@ async function TransactionsWorkspace({
   )
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 outflow-reveal">
       {inspected && (
         <Card>
           <CardHeader className="flex flex-row items-start justify-between gap-3">
@@ -215,7 +215,7 @@ export default async function TransactionsPage({
   const query = await searchParams
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 outflow-reveal">
       <PageHeader
         title="Transactions"
         subtitle="Record entries, transfer between accounts, and search your ledger."

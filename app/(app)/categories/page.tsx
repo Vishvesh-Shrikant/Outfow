@@ -298,7 +298,9 @@ export default async function CategoriesPage({
           </div>
         }
       >
-        <CategoriesContent userId={ctx.userId} query={query} />
+        <div className="space-y-6 outflow-reveal">
+          <CategoriesContent userId={ctx.userId} query={query} />
+        </div>
       </Suspense>
     </div>
   )

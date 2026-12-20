@@ -59,13 +59,14 @@ async function AccountsContent({
   )
 
   return (
-    <div className="space-y-10">
+    <div className="space-y-10 outflow-reveal">
       {/* Headline Cash Balance */}
       <div className="rounded-[12px] bg-[var(--surface)] p-6 flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="text-[13px] font-medium text-[var(--text-secondary)] m-0">Cash balance</p>
           <Money
             value={totals.totalLiquidBalance}
+            odometer
             className="text-3xl sm:text-4xl font-semibold tracking-tight mt-1.5 block"
           />
           <p className="text-xs text-[var(--muted)] mt-1 mb-0">
@@ -172,6 +173,7 @@ async function AccountsContent({
                     <Money
                       value={acc.presentBalance}
                       tone={acc.isNegativeAsset ? "debit" : "neutral"}
+                      odometer
                       className="text-sm font-medium"
                     />
                     <div className="flex items-center gap-1 text-xs">

@@ -578,7 +578,9 @@ export default async function RecurringPage({
           </div>
         }
       >
-        <RecurringContent userId={ctx.userId} timezone={ctx.timezone} query={query} />
+        <div className="space-y-6 outflow-reveal">
+          <RecurringContent userId={ctx.userId} timezone={ctx.timezone} query={query} />
+        </div>
       </Suspense>
     </div>
   )

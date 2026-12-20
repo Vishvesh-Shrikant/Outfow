@@ -17,6 +17,7 @@ import {
   TrendingUp,
   WifiOff,
 } from "lucide-react"
+import { IconCrossfade } from "@/components/ui/primitives"
 import { cn } from "@/lib/utils"
 
 export function OfflineBanner() {
@@ -270,11 +271,60 @@ export function UserMenu({
     }
   }, [open])
 
-  function cycleTheme() {
+  function cycleTheme(e: React.MouseEvent<HTMLButtonElement>) {
     const next = theme === "dark" ? "light" : theme === "light" ? "system" : "dark"
-    setTheme(next)
-    localStorage.setItem("outflow-theme", next)
-    document.documentElement.setAttribute("data-theme", next)
+    const apply = () => {
+      setTheme(next)
+      localStorage.setItem("outflow-theme", next)
+      document.documentElement.setAttribute("data-theme", next)
+    }
+
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    if (reducedMotion) {
+      apply()
+      return
+    }
+
+    const rect = e.currentTarget.getBoundingClientRect()
+    const x = rect.left + rect.width / 2
+    const y = rect.top + rect.height / 2
+    const endRadius = Math.hypot(
+      Math.max(x, window.innerWidth - x),
+      Math.max(y, window.innerHeight - y)
+    )
+
+    const docWithTransition = document as Document & {
+      startViewTransition?: (cb: () => void) => { ready: Promise<void> }
+    }
+
+    if (typeof docWithTransition.startViewTransition === "function") {
+      const transition = docWithTransition.startViewTransition(() => {
+        apply()
+      })
+      transition.ready
+        .then(() => {
+          document.documentElement.animate(
+            {
+              clipPath: [
+                `circle(0px at ${x}px ${y}px)`,
+                `circle(${endRadius}px at ${x}px ${y}px)`,
+              ],
+            },
+            {
+              duration: 360,
+              easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+              pseudoElement: "::view-transition-new(root)",
+            }
+          )
+        })
+        .catch(() => {})
+    } else {
+      const overlay = document.createElement("div")
+      overlay.className = "outflow-theme-wipe-fallback"
+      document.body.appendChild(overlay)
+      window.setTimeout(apply, 140)
+      window.setTimeout(() => overlay.remove(), 380)
+    }
   }
 
   const initial = userName.trim().charAt(0).toUpperCase() || "A"
@@ -333,11 +383,11 @@ export function UserMenu({
               className="flex w-full items-center justify-between gap-2.5 rounded-[8px] px-2.5 py-2 text-[13px] text-[var(--text-secondary)] hover:text-[var(--text)] hover:bg-[var(--hover-bg)] text-left"
             >
               <span className="inline-flex items-center gap-2.5">
-                {theme === "light" ? (
-                  <Sun className="h-3.5 w-3.5 text-[var(--muted)]" />
-                ) : (
-                  <Moon className="h-3.5 w-3.5 text-[var(--muted)]" />
-                )}
+                <IconCrossfade
+                  showSecond={theme === "light"}
+                  first={<Moon className="h-3.5 w-3.5 text-[var(--muted)]" />}
+                  second={<Sun className="h-3.5 w-3.5 text-[var(--muted)]" />}
+                />
                 Theme
               </span>
               <span className="text-xs capitalize text-[var(--muted)]">{theme}</span>

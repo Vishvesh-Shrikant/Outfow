@@ -244,7 +244,7 @@ export function AnalyticsPageClient({
           <LedgerTableSkeleton rows={6} />
         </div>
       ) : (
-        <>
+        <div className="space-y-10 outflow-reveal">
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-10">
             <CategoryOverviewChartCard
               direction="DEBIT"
@@ -322,7 +322,7 @@ export function AnalyticsPageClient({
               </div>
             )}
           </Section>
-        </>
+        </div>
       )}
     </div>
   )

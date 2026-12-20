@@ -12,7 +12,7 @@ import { cn } from "@/lib/utils"
 // ---------------- Button (36-40px, 8px radius, no glow) ----------------
 
 const buttonVariants = cva(
-  "inline-flex items-center justify-center gap-1.5 rounded-[8px] text-sm font-medium transition-colors duration-150 disabled:pointer-events-none disabled:opacity-50 cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-[var(--focus-ring)] focus-visible:outline-offset-2",
+  "inline-flex items-center justify-center gap-1.5 rounded-[8px] text-sm font-medium transition-all duration-150 active:scale-[0.98] disabled:pointer-events-none disabled:opacity-50 cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-[var(--focus-ring)] focus-visible:outline-offset-2",
   {
     variants: {
       variant: {
@@ -41,9 +41,21 @@ export interface ButtonProps
 }
 
 export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
-  ({ className, variant, size, asChild = false, children, disabled, type, ...props }, ref) => {
+  ({ className, variant, size, asChild = false, children, disabled, type, onClick, ...props }, ref) => {
     const { pending } = useFormStatus()
-    const isSubmitPending = !asChild && type === "submit" && pending
+    const isSubmit = !asChild && type === "submit"
+    const isSubmitPending = isSubmit && pending
+    const prevPendingRef = React.useRef(false)
+    const [confirmed, setConfirmed] = React.useState(false)
+
+    React.useEffect(() => {
+      if (isSubmit && prevPendingRef.current && !pending) {
+        setConfirmed(true)
+        const timer = window.setTimeout(() => setConfirmed(false), 360)
+        return () => window.clearTimeout(timer)
+      }
+      prevPendingRef.current = pending
+    }, [isSubmit, pending])
 
     if (asChild) {
       return (
@@ -53,11 +65,24 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
       )
     }
 
+    function handleClick(e: React.MouseEvent<HTMLButtonElement>) {
+      if (isSubmit && !disabled && !pending) {
+        setConfirmed(true)
+        window.setTimeout(() => setConfirmed(false), 360)
+      }
+      onClick?.(e)
+    }
+
     return (
       <button
         type={type}
         disabled={disabled || isSubmitPending}
-        className={cn(buttonVariants({ variant, size, className }))}
+        onClick={handleClick}
+        className={cn(
+          buttonVariants({ variant, size, className }),
+          isSubmitPending && "outflow-submit-pending",
+          confirmed && "outflow-confirm-pulse"
+        )}
         ref={ref}
         {...props}
       >
@@ -68,6 +93,55 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
   }
 )
 Button.displayName = "Button"
+
+// ---------------- Icon Crossfade ----------------
+
+export function IconCrossfade({
+  showSecond,
+  first,
+  second,
+  className,
+}: {
+  showSecond: boolean
+  first: React.ReactNode
+  second: React.ReactNode
+  className?: string
+}) {
+  return (
+    <span className={cn("relative inline-flex items-center justify-center h-4 w-4 shrink-0", className)}>
+      <span
+        aria-hidden={showSecond}
+        className={cn(
+          "absolute inset-0 inline-flex items-center justify-center transition-all duration-180",
+          showSecond ? "opacity-0 scale-75" : "opacity-100 scale-100"
+        )}
+      >
+        {first}
+      </span>
+      <span
+        aria-hidden={!showSecond}
+        className={cn(
+          "absolute inset-0 inline-flex items-center justify-center transition-all duration-180",
+          showSecond ? "opacity-100 scale-100" : "opacity-0 scale-75"
+        )}
+      >
+        {second}
+      </span>
+    </span>
+  )
+}
+
+// ---------------- Masked Reveal (post-Suspense) ----------------
+
+export function RevealMask({
+  className,
+  children,
+}: {
+  className?: string
+  children: React.ReactNode
+}) {
+  return <div className={cn("outflow-reveal", className)}>{children}</div>
+}
 
 // ---------------- Page & Section Layout ----------------
 
@@ -256,10 +330,10 @@ export function DialogContent({
 }: React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content>) {
   return (
     <DialogPrimitive.Portal>
-      <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/60" />
+      <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/65 backdrop-blur-[2px] outflow-overlay-in" />
       <DialogPrimitive.Content
         className={cn(
-          "fixed left-1/2 top-1/2 z-50 w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 rounded-[12px] border border-[var(--border)] bg-[var(--surface-elevated)] p-5 sm:p-6 max-h-[90dvh] overflow-y-auto overscroll-contain",
+          "fixed left-1/2 top-1/2 z-50 w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 rounded-[12px] border border-[var(--border)] bg-[var(--surface-elevated)] p-5 sm:p-6 max-h-[90dvh] overflow-y-auto overscroll-contain outflow-dialog-in outflow-stage-body",
           className
         )}
         {...props}
@@ -306,10 +380,10 @@ export function SheetContent({
 }: React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content>) {
   return (
     <DialogPrimitive.Portal>
-      <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/60" />
+      <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/65 backdrop-blur-[2px] outflow-overlay-in" />
       <DialogPrimitive.Content
         className={cn(
-          "fixed z-50 bg-[var(--surface-elevated)] border-[var(--border)] overflow-y-auto overscroll-contain",
+          "fixed z-50 bg-[var(--surface-elevated)] border-[var(--border)] overflow-y-auto overscroll-contain outflow-sheet-in outflow-stage-body",
           "inset-x-0 bottom-0 max-h-[90dvh] rounded-t-[16px] border-t px-5 pt-3 pb-[calc(1.5rem+env(safe-area-inset-bottom))]",
           "sm:inset-y-0 sm:right-0 sm:left-auto sm:bottom-auto sm:h-full sm:max-h-none sm:w-full sm:max-w-md sm:rounded-none sm:border-t-0 sm:border-l sm:p-6",
           className

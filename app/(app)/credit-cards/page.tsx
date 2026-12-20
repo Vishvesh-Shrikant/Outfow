@@ -83,6 +83,7 @@ async function CreditCardsContent({
           <Money
             value={ccData.totalOutstanding}
             tone={Number(ccData.totalOutstanding) > 0 ? "debit" : "neutral"}
+            odometer
             className="text-3xl sm:text-4xl font-semibold tracking-tight mt-1.5 block"
           />
         </div>
@@ -404,7 +405,9 @@ export default async function CreditCardsPage({
           </div>
         }
       >
-        <CreditCardsContent userId={ctx.userId} timezone={ctx.timezone} />
+        <div className="space-y-6 outflow-reveal">
+          <CreditCardsContent userId={ctx.userId} timezone={ctx.timezone} />
+        </div>
       </Suspense>
     </div>
   )

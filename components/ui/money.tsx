@@ -1,3 +1,4 @@
+import { OdometerMoney } from "@/components/ui/odometer-money"
 import { cn, toDecimal } from "@/lib/utils"
 import type { Prisma } from "@prisma/client"
 
@@ -6,6 +7,7 @@ export function Money({
   signed = false,
   tone = "neutral",
   showPaise = true,
+  odometer = false,
   className,
 }: {
   value: Prisma.Decimal | string | number | null | undefined
@@ -13,6 +15,7 @@ export function Money({
   /** "credit" = green, "debit" = red, "auto" = green if > 0 / red if < 0, "neutral" = primary text. Zero is always neutral grey. */
   tone?: "neutral" | "credit" | "debit" | "auto"
   showPaise?: boolean
+  odometer?: boolean
   className?: string
 }) {
   const dec = toDecimal(value)
@@ -36,13 +39,26 @@ export function Money({
             : "text-[var(--credit)]"
           : "text-[var(--text)]"
 
+  if (odometer) {
+    return (
+      <OdometerMoney
+        whole={formattedWhole}
+        fraction={fraction}
+        sign={sign}
+        showPaise={showPaise}
+        colorClass={colorClass}
+        className={className}
+      />
+    )
+  }
+
   return (
     <span className={cn("tabular-nums whitespace-nowrap", colorClass, className)}>
       {sign}
       <span className="text-[0.82em] font-normal mr-[0.06em]">₹</span>
       <span>{formattedWhole}</span>
       {showPaise && (
-        <span className="text-[0.82em] font-normal text-[var(--muted)]">.{fraction}</span>
+        <span className="text-[0.82em] font-normal">.{fraction}</span>
       )}
     </span>
   )

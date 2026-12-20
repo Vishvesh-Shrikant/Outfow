@@ -81,7 +81,7 @@ async function InvestmentsPortfolioSection({
   const moChangeIsNeg = summary.monthlyValueChange.startsWith("-")
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 outflow-reveal">
 
       <Card>
         <CardContent className="pt-4">
@@ -126,6 +126,7 @@ async function InvestmentsPortfolioSection({
                     ? summary.totalEstimatedPortfolioValue
                     : summary.totalPortfolioValue
                 }
+                odometer
                 className="text-3xl sm:text-4xl font-semibold tracking-tight"
               />
               {summary.hasEstimatedPortfolioValue && (
@@ -493,7 +494,7 @@ async function InvestmentsSipSection({
   })
 
   return (
-      <Card>
+      <Card className="outflow-reveal">
         <CardHeader className="flex flex-row items-center justify-between">
           <div>
             <CardTitle>Upcoming &amp; Overdue SIP Commitments</CardTitle>
@@ -601,7 +602,7 @@ async function InvestmentsContributionsSection({
   const activeInvestments = allInvestments.filter(i => i.status === "ACTIVE")
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 outflow-reveal">
       <Card>
         <CardHeader>
           <CardTitle>Log Manual Investment Contribution</CardTitle>

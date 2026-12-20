@@ -320,7 +320,7 @@ export function MultiCategoryTrendChart({
       <SectionHeader title="Spending trend" />
       <div className="h-64 w-full min-w-0">
         <ResponsiveContainer width="100%" height="100%">
-          <LineChart data={trendData} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+          <BarChart data={trendData} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
             <CartesianGrid stroke="var(--chart-grid)" vertical={false} />
             <XAxis
               dataKey="monthLabel"
@@ -336,17 +336,15 @@ export function MultiCategoryTrendChart({
               tickCount={4}
               width={56}
             />
-            <Tooltip content={<MinimalTooltip />} />
-            <Line
-              type="monotone"
+            <Tooltip cursor={{ fill: "var(--hover-bg)" }} content={<MinimalTooltip />} />
+            <Bar
               dataKey="spending"
-              name="Spending"
-              stroke="var(--graph-debit)"
-              strokeWidth={2}
-              dot={false}
-              activeDot={{ r: 4, fill: "var(--graph-debit)" }}
+              name="Debit"
+              fill="var(--graph-debit)"
+              radius={[4, 4, 0, 0]}
+              maxBarSize={36}
             />
-          </LineChart>
+          </BarChart>
         </ResponsiveContainer>
       </div>
     </Section>

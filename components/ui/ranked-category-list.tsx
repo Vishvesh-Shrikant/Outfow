@@ -4,6 +4,7 @@ import { useState } from "react"
 import Link from "next/link"
 import { ChevronDown, ChevronRight } from "lucide-react"
 import { Money } from "@/components/ui/money"
+import { IconCrossfade } from "@/components/ui/primitives"
 
 export interface RankedCategoryRow {
   id: string
@@ -79,12 +80,13 @@ export function RankedCategoryList({
                   <span className="w-10 text-right text-xs text-[var(--muted)] tabular-nums">
                     {pctNum.toFixed(0)}%
                   </span>
-                  {hasSubs &&
-                    (isOpen ? (
-                      <ChevronDown className="h-3.5 w-3.5 text-[var(--muted)]" aria-hidden="true" />
-                    ) : (
-                      <ChevronRight className="h-3.5 w-3.5 text-[var(--muted)]" aria-hidden="true" />
-                    ))}
+                  {hasSubs && (
+                    <IconCrossfade
+                      showSecond={isOpen}
+                      first={<ChevronRight className="h-3.5 w-3.5 text-[var(--muted)]" aria-hidden="true" />}
+                      second={<ChevronDown className="h-3.5 w-3.5 text-[var(--muted)]" aria-hidden="true" />}
+                    />
+                  )}
                 </div>
               </div>
               <div className="h-1 w-full rounded-full bg-[var(--surface-elevated)] overflow-hidden">

@@ -2,12 +2,13 @@
 
 import { useMemo, useState, useTransition } from "react"
 import { useRouter } from "next/navigation"
-import { TrendingUp } from "lucide-react"
+import { Check, MoreHorizontal, TrendingUp } from "lucide-react"
 import {
   contributionValuationReminderAction,
   dismissMonthlyValuationAction,
   submitMonthlyValuationBatchAction,
 } from "@/app/actions"
+import { Money } from "@/components/ui/money"
 import {
   Badge,
   Button,
@@ -16,9 +17,70 @@ import {
   DialogDescription,
   DialogHeader,
   DialogTitle,
+  Toggle,
 } from "@/components/ui/primitives"
 import type { MonthlyValuationPopupData } from "@/lib/services/monthly-valuation.service"
 import { formatINR } from "@/lib/utils"
+
+function ReminderActionsMenu({
+  disabled,
+  onAction,
+}: {
+  disabled: boolean
+  onAction: (action: "ALLOTMENT_PENDING" | "POSTPONE" | "DISMISS") => void
+}) {
+  const [open, setOpen] = useState(false)
+
+  return (
+    <div className="relative shrink-0">
+      <button
+        type="button"
+        disabled={disabled}
+        aria-label="Reminder options"
+        aria-expanded={open}
+        onClick={() => setOpen(o => !o)}
+        className="inline-flex h-8 w-8 items-center justify-center rounded-[8px] text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--hover-bg)]"
+      >
+        <MoreHorizontal className="h-4 w-4" />
+      </button>
+
+      {open && (
+        <div className="absolute right-0 top-[calc(100%+4px)] z-50 w-44 rounded-[8px] border border-[var(--border)] bg-[var(--surface)] p-1 text-xs">
+          <button
+            type="button"
+            onClick={() => {
+              setOpen(false)
+              onAction("ALLOTMENT_PENDING")
+            }}
+            className="block w-full text-left rounded-[6px] px-2.5 py-2 text-[var(--text-secondary)] hover:text-[var(--text)] hover:bg-[var(--hover-bg)]"
+          >
+            Allotment pending
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setOpen(false)
+              onAction("POSTPONE")
+            }}
+            className="block w-full text-left rounded-[6px] px-2.5 py-2 text-[var(--text-secondary)] hover:text-[var(--text)] hover:bg-[var(--hover-bg)]"
+          >
+            Remind tomorrow
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setOpen(false)
+              onAction("DISMISS")
+            }}
+            className="block w-full text-left rounded-[6px] px-2.5 py-2 text-[var(--text-secondary)] hover:text-[var(--debit)] hover:bg-[var(--hover-bg)]"
+          >
+            Dismiss for now
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}
 
 export function MonthlyValuationModal({
   data,
@@ -96,7 +158,7 @@ export function MonthlyValuationModal({
       nextTotal,
       delta: nextTotal - prevTotal,
       updatedCount,
-      remainingCount: Math.max(0, totalItems - updatedCount),
+      totalItems,
     }
   }, [data, invInputs, liabInputs])
 
@@ -160,289 +222,277 @@ export function MonthlyValuationModal({
       )}
 
       <Dialog open={open} onOpenChange={next => (!next ? handleDismiss("POSTPONE") : setOpen(true))}>
-        <DialogContent className="max-w-2xl max-h-[88vh] overflow-y-auto">
-          <DialogHeader>
-            <div className="flex items-center gap-2 flex-wrap">
-              <TrendingUp className="h-5 w-5 text-[var(--primary)]" />
-              <DialogTitle>Monthly valuations ({data.reportingMonthKey})</DialogTitle>
-            </div>
-            <DialogDescription>
-              Target date: {data.targetDateStr}. Update current values below.
-            </DialogDescription>
-          </DialogHeader>
+        <DialogContent className="max-w-2xl p-0 flex flex-col max-h-[90dvh] overflow-hidden">
+          {/* Header */}
+          <div className="px-5 sm:px-6 pt-5 pb-4 border-b border-[var(--border)] shrink-0">
+            <DialogHeader className="mb-0">
+              <DialogTitle>Monthly valuations</DialogTitle>
+              <DialogDescription>
+                {data.reportingMonthKey} · Target date {data.targetDateStr}
+              </DialogDescription>
+            </DialogHeader>
 
-          {error && (
-            <p className="rounded-lg border border-[var(--debit)]/40 bg-[var(--debit-bg)] px-3 py-2 text-xs text-[var(--debit)] m-0">
-              {error}
-            </p>
-          )}
-
-          <div className="space-y-4">
+            {/* 3-number divider summary row (matches Dashboard & Recap) */}
             {data.investments.length > 0 && (
-              <div className="space-y-2.5">
-                <h3 className="text-xs font-semibold uppercase tracking-wide text-[var(--muted)] m-0">
+              <div className="mt-4 pt-3 border-t border-[var(--border)] grid grid-cols-3 divide-x divide-[var(--border)] text-xs">
+                <div className="pr-3">
+                  <span className="text-[var(--muted)] block">Previous</span>
+                  <Money value={summary.prevTotal} className="text-sm font-semibold mt-0.5 block" />
+                </div>
+                <div className="px-3">
+                  <span className="text-[var(--muted)] block">Updated</span>
+                  <Money value={summary.nextTotal} className="text-sm font-semibold mt-0.5 block" />
+                </div>
+                <div className="pl-3">
+                  <span className="text-[var(--muted)] block">Change</span>
+                  <Money value={summary.delta} signed tone="auto" className="text-sm font-semibold mt-0.5 block" />
+                </div>
+              </div>
+            )}
+
+            {error && (
+              <p className="mt-3 rounded-[8px] bg-[var(--debit-bg)] px-3 py-2 text-xs text-[var(--debit)] m-0">
+                {error}
+              </p>
+            )}
+          </div>
+
+          {/* Scrollable flat divider list */}
+          <div className="flex-1 overflow-y-auto overscroll-contain px-5 sm:px-6 py-2 space-y-6">
+            {data.investments.length > 0 && (
+              <div>
+                <h3 className="text-xs font-medium uppercase tracking-wide text-[var(--muted)] py-2 m-0 border-b border-[var(--border)]">
                   Investments ({data.investments.length})
                 </h3>
-                {data.investments.map(inv => {
-                  const st = invInputs[inv.id]
-                  function handleContributionAction(
-    reminderId: string,
-    action: "ALLOTMENT_PENDING" | "POSTPONE" | "DISMISS"
-  ) {
-    startTransition(async () => {
-      try {
-        await contributionValuationReminderAction(reminderId, action)
-        router.refresh()
-      } catch (err) {
-        setError(err instanceof Error ? err.message : "Failed to update reminder.")
-      }
-    })
-  }
+                <ul className="divide-y divide-[var(--border)]">
+                  {data.investments.map(inv => {
+                    const st = invInputs[inv.id]
+                    const meta = [
+                      inv.investmentType.toLowerCase().replace("_", " "),
+                      inv.updatedCostBasis ? `Cost ${formatINR(inv.updatedCostBasis)}` : null,
+                      Number(inv.recentContributionsAmount) > 0
+                        ? `+${formatINR(inv.recentContributionsAmount)} added`
+                        : null,
+                      Number(inv.recentWithdrawalsAmount) > 0
+                        ? `-${formatINR(inv.recentWithdrawalsAmount)} withdrawn`
+                        : null,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")
 
-  return (
-                    <div
-                      key={inv.id}
-                      className="rounded-xl border border-[var(--border)] bg-[var(--surface-elevated)] p-3 space-y-2 text-xs"
-                    >
-                      <div className="flex items-center justify-between gap-2 flex-wrap">
-                        <div>
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            <strong className="text-sm">{inv.name}</strong>
-                            {inv.reminderReasons.includes("INVESTMENT_CONTRIBUTION") && (
-                              <Badge tone="delta">Contribution Due</Badge>
-                            )}
-                            {inv.contributionReminderStatus === "ALLOTMENT_PENDING" && (
-                              <Badge tone="neutral">Allotment Pending</Badge>
+                    return (
+                      <li key={inv.id} className="py-4 space-y-3">
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="text-sm font-medium text-[var(--text)]">
+                                {inv.name}
+                              </span>
+                              {inv.reminderReasons.includes("INVESTMENT_CONTRIBUTION") && (
+                                <Badge tone="delta">Action due</Badge>
+                              )}
+                              {inv.contributionReminderStatus === "ALLOTMENT_PENDING" && (
+                                <Badge tone="neutral">Pending</Badge>
+                              )}
+                            </div>
+                            <p className="text-xs text-[var(--muted)] mt-0.5 mb-0 capitalize">
+                              {meta}
+                            </p>
+                          </div>
+
+                          <div className="flex items-center gap-2 shrink-0">
+                            <div className="text-right">
+                              <Money value={inv.previousMarketValue} className="text-sm font-medium" />
+                              {inv.updatedForPeriod && (
+                                <span className="inline-flex items-center gap-0.5 text-[11px] text-[var(--credit)] block">
+                                  <Check className="h-3 w-3 inline" /> Updated
+                                </span>
+                              )}
+                            </div>
+                            {inv.contributionReminderId && (
+                              <ReminderActionsMenu
+                                disabled={isPending}
+                                onAction={action =>
+                                  handleContributionAction(inv.contributionReminderId!, action)
+                                }
+                              />
                             )}
                           </div>
-                          <span className="text-[var(--muted)] block tabular-nums">
-                            {inv.investmentType.replace("_", " ")} · Previous:{" "}
-                            {formatINR(inv.previousMarketValue)}
-                            {inv.previousValuationDateStr ? ` (${inv.previousValuationDateStr})` : ""}
-                            {inv.updatedCostBasis ? ` · Cost Basis: ${formatINR(inv.updatedCostBasis)}` : ""}
-                          </span>
-                          {(Number(inv.recentContributionsAmount) > 0 ||
-                            Number(inv.recentWithdrawalsAmount) > 0) && (
-                            <span className="text-[11px] text-[var(--primary)] block tabular-nums mt-0.5">
-                              {Number(inv.recentContributionsAmount) > 0
-                                ? `Recent contributions: +${formatINR(inv.recentContributionsAmount)}`
-                                : ""}
-                              {Number(inv.recentContributionsAmount) > 0 &&
-                              Number(inv.recentWithdrawalsAmount) > 0
-                                ? " · "
-                                : ""}
-                              {Number(inv.recentWithdrawalsAmount) > 0
-                                ? `Recent withdrawals: -${formatINR(inv.recentWithdrawalsAmount)}`
-                                : ""}
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center">
+                          <div className="relative sm:col-span-5">
+                            <span
+                              aria-hidden="true"
+                              className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-[var(--muted)]"
+                            >
+                              ₹
                             </span>
-                          )}
+                            <input
+                              inputMode="decimal"
+                              placeholder="New value"
+                              disabled={st.unchanged}
+                              value={st.unchanged ? inv.previousMarketValue : st.value}
+                              onChange={e =>
+                                setInvInputs(prev => ({
+                                  ...prev,
+                                  [inv.id]: { ...prev[inv.id], value: e.target.value },
+                                }))
+                              }
+                              className="!pl-7 tabular-nums"
+                            />
+                          </div>
+                          <div className="sm:col-span-4">
+                            <input
+                              type="date"
+                              value={st.date}
+                              onChange={e =>
+                                setInvInputs(prev => ({
+                                  ...prev,
+                                  [inv.id]: { ...prev[inv.id], date: e.target.value },
+                                }))
+                              }
+                            />
+                          </div>
+                          <div className="sm:col-span-3 sm:justify-self-end">
+                            <Toggle
+                              checked={st.unchanged}
+                              onCheckedChange={checked =>
+                                setInvInputs(prev => ({
+                                  ...prev,
+                                  [inv.id]: { ...prev[inv.id], unchanged: checked },
+                                }))
+                              }
+                              label="Unchanged"
+                            />
+                          </div>
                         </div>
-                        {inv.updatedForPeriod && (
-                          <span className="text-[var(--credit)] font-medium">Updated</span>
-                        )}
-                      </div>
-
-                      {inv.contributionReminderId && (
-                        <div className="flex flex-wrap gap-1.5">
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            disabled={isPending}
-                            onClick={() =>
-                              handleContributionAction(inv.contributionReminderId!, "ALLOTMENT_PENDING")
-                            }
-                          >
-                            Allotment Pending
-                          </Button>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            disabled={isPending}
-                            onClick={() =>
-                              handleContributionAction(inv.contributionReminderId!, "POSTPONE")
-                            }
-                          >
-                            Remind Tomorrow
-                          </Button>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            disabled={isPending}
-                            onClick={() =>
-                              handleContributionAction(inv.contributionReminderId!, "DISMISS")
-                            }
-                          >
-                            Dismiss for Now
-                          </Button>
-                        </div>
-                      )}
-
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 items-center">
-                        <input
-                          inputMode="decimal"
-                          placeholder="Enter updated ₹ value"
-                          disabled={st.unchanged}
-                          value={st.unchanged ? inv.previousMarketValue : st.value}
-                          onChange={e =>
-                            setInvInputs(prev => ({
-                              ...prev,
-                              [inv.id]: { ...prev[inv.id], value: e.target.value },
-                            }))
-                          }
-                          className="h-8 text-xs"
-                        />
-                        <input
-                          type="date"
-                          value={st.date}
-                          onChange={e =>
-                            setInvInputs(prev => ({
-                              ...prev,
-                              [inv.id]: { ...prev[inv.id], date: e.target.value },
-                            }))
-                          }
-                          className="h-8 text-xs"
-                        />
-                        <label className="inline-flex items-center gap-1.5 text-[11px] text-[var(--muted)] cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={st.unchanged}
-                            onChange={e =>
-                              setInvInputs(prev => ({
-                                ...prev,
-                                [inv.id]: { ...prev[inv.id], unchanged: e.target.checked },
-                              }))
-                            }
-                            className="min-h-0 h-3.5 w-3.5"
-                          />
-                          Confirm unchanged
-                        </label>
-                      </div>
-                    </div>
-                  )
-                })}
+                      </li>
+                    )
+                  })}
+                </ul>
               </div>
             )}
 
             {data.liabilities.length > 0 && (
-              <div className="space-y-2.5">
-                <h3 className="text-xs font-semibold uppercase tracking-wide text-[var(--muted)] m-0">
-                  Outstanding Liabilities ({data.liabilities.length})
+              <div>
+                <h3 className="text-xs font-medium uppercase tracking-wide text-[var(--muted)] py-2 m-0 border-b border-[var(--border)]">
+                  Liabilities ({data.liabilities.length})
                 </h3>
-                {data.liabilities.map(l => {
-                  const st = liabInputs[l.id]
-                  function handleContributionAction(
-    reminderId: string,
-    action: "ALLOTMENT_PENDING" | "POSTPONE" | "DISMISS"
-  ) {
-    startTransition(async () => {
-      try {
-        await contributionValuationReminderAction(reminderId, action)
-        router.refresh()
-      } catch (err) {
-        setError(err instanceof Error ? err.message : "Failed to update reminder.")
-      }
-    })
-  }
-
-  return (
-                    <div
-                      key={l.id}
-                      className="rounded-xl border border-[var(--border)] bg-[var(--surface-elevated)] p-3 space-y-2 text-xs"
-                    >
-                      <div className="flex items-center justify-between gap-2 flex-wrap">
-                        <div>
-                          <strong className="text-sm">{l.name}</strong>
-                          <span className="text-[var(--muted)] block tabular-nums">
-                            {l.liabilityType.replace("_", " ")} · Previous:{" "}
-                            {formatINR(l.previousOutstanding)}
-                            {l.previousValuationDateStr ? ` (${l.previousValuationDateStr})` : ""}
-                          </span>
+                <ul className="divide-y divide-[var(--border)]">
+                  {data.liabilities.map(l => {
+                    const st = liabInputs[l.id]
+                    return (
+                      <li key={l.id} className="py-4 space-y-3">
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0">
+                            <span className="text-sm font-medium text-[var(--text)] block">
+                              {l.name}
+                            </span>
+                            <span className="text-xs text-[var(--muted)] capitalize">
+                              {l.liabilityType.toLowerCase().replace("_", " ")}
+                            </span>
+                          </div>
+                          <div className="text-right shrink-0">
+                            <Money
+                              value={l.previousOutstanding}
+                              tone={Number(l.previousOutstanding) > 0 ? "debit" : "neutral"}
+                              className="text-sm font-medium"
+                            />
+                            {l.updatedForPeriod && (
+                              <span className="inline-flex items-center gap-0.5 text-[11px] text-[var(--credit)] block">
+                                <Check className="h-3 w-3 inline" /> Updated
+                              </span>
+                            )}
+                          </div>
                         </div>
-                        {l.updatedForPeriod && (
-                          <span className="text-[var(--credit)] font-medium">Updated</span>
-                        )}
-                      </div>
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 items-center">
-                        <input
-                          inputMode="decimal"
-                          placeholder="Updated outstanding ₹"
-                          disabled={st.unchanged}
-                          value={st.unchanged ? l.previousOutstanding : st.value}
-                          onChange={e =>
-                            setLiabInputs(prev => ({
-                              ...prev,
-                              [l.id]: { ...prev[l.id], value: e.target.value },
-                            }))
-                          }
-                          className="h-8 text-xs"
-                        />
-                        <input
-                          type="date"
-                          value={st.date}
-                          onChange={e =>
-                            setLiabInputs(prev => ({
-                              ...prev,
-                              [l.id]: { ...prev[l.id], date: e.target.value },
-                            }))
-                          }
-                          className="h-8 text-xs"
-                        />
-                        <label className="inline-flex items-center gap-1.5 text-[11px] text-[var(--muted)] cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={st.unchanged}
-                            onChange={e =>
-                              setLiabInputs(prev => ({
-                                ...prev,
-                                [l.id]: { ...prev[l.id], unchanged: e.target.checked },
-                              }))
-                            }
-                            className="min-h-0 h-3.5 w-3.5"
-                          />
-                          Confirm unchanged
-                        </label>
-                      </div>
-                    </div>
-                  )
-                })}
+
+                        <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center">
+                          <div className="relative sm:col-span-5">
+                            <span
+                              aria-hidden="true"
+                              className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-[var(--muted)]"
+                            >
+                              ₹
+                            </span>
+                            <input
+                              inputMode="decimal"
+                              placeholder="New balance"
+                              disabled={st.unchanged}
+                              value={st.unchanged ? l.previousOutstanding : st.value}
+                              onChange={e =>
+                                setLiabInputs(prev => ({
+                                  ...prev,
+                                  [l.id]: { ...prev[l.id], value: e.target.value },
+                                }))
+                              }
+                              className="!pl-7 tabular-nums"
+                            />
+                          </div>
+                          <div className="sm:col-span-4">
+                            <input
+                              type="date"
+                              value={st.date}
+                              onChange={e =>
+                                setLiabInputs(prev => ({
+                                  ...prev,
+                                  [l.id]: { ...prev[l.id], date: e.target.value },
+                                }))
+                              }
+                            />
+                          </div>
+                          <div className="sm:col-span-3 sm:justify-self-end">
+                            <Toggle
+                              checked={st.unchanged}
+                              onCheckedChange={checked =>
+                                setLiabInputs(prev => ({
+                                  ...prev,
+                                  [l.id]: { ...prev[l.id], unchanged: checked },
+                                }))
+                              }
+                              label="Unchanged"
+                            />
+                          </div>
+                        </div>
+                      </li>
+                    )
+                  })}
+                </ul>
               </div>
             )}
+          </div>
 
-            <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-elevated)] p-3.5 grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs tabular-nums">
-              <div>
-                <span className="text-[var(--muted)] block">Previous Portfolio</span>
-                <strong>{formatINR(summary.prevTotal)}</strong>
-              </div>
-              <div>
-                <span className="text-[var(--muted)] block">Updated Portfolio</span>
-                <strong>{formatINR(summary.nextTotal)}</strong>
-              </div>
-              <div>
-                <span className="text-[var(--muted)] block">Portfolio Change</span>
-                <strong className={summary.delta >= 0 ? "text-[var(--credit)]" : "text-[var(--debit)]"}>
-                  {formatINR(summary.delta, { signed: true })}
-                </strong>
-              </div>
-              <div>
-                <span className="text-[var(--muted)] block">Progress</span>
-                <strong>
-                  {summary.updatedCount} updated · {summary.remainingCount} left
-                </strong>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
-              <Button type="button" variant="ghost" size="sm" disabled={isPending} onClick={() => handleDismiss("SKIP")}>
-                Skip for Now
+          {/* Sticky Footer */}
+          <div className="px-5 sm:px-6 py-4 border-t border-[var(--border)] bg-[var(--surface-elevated)] flex flex-wrap items-center justify-between gap-3 shrink-0 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:pb-4">
+            <span className="text-xs text-[var(--muted)] tabular-nums">
+              {summary.updatedCount} of {summary.totalItems} updated
+            </span>
+            <div className="flex items-center gap-2 ml-auto">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={isPending}
+                onClick={() => handleDismiss("SKIP")}
+              >
+                Skip
               </Button>
-              <Button type="button" variant="secondary" size="sm" disabled={isPending} onClick={() => handleDismiss("POSTPONE")}>
-                Remind Me Later
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                disabled={isPending}
+                onClick={() => handleDismiss("POSTPONE")}
+              >
+                Later
               </Button>
-              <Button type="button" size="sm" disabled={isPending || summary.updatedCount === 0} onClick={handleSave}>
-                {isPending ? "Saving..." : "Save Updates"}
+              <Button
+                type="button"
+                size="sm"
+                disabled={isPending || summary.updatedCount === 0}
+                onClick={handleSave}
+              >
+                {isPending ? "Saving…" : "Save updates"}
               </Button>
             </div>
           </div>
