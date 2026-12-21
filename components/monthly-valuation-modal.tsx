@@ -222,7 +222,7 @@ export function MonthlyValuationModal({
       )}
 
       <Dialog open={open} onOpenChange={next => (!next ? handleDismiss("POSTPONE") : setOpen(true))}>
-        <DialogContent className="max-w-2xl p-0 flex flex-col max-h-[90dvh] overflow-hidden">
+        <DialogContent className="max-w-2xl p-0 flex flex-col overflow-hidden">
           {/* Header */}
           <div className="px-5 sm:px-6 pt-5 pb-4 border-b border-[var(--border)] shrink-0">
             <DialogHeader className="mb-0">
