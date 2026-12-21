@@ -48,7 +48,7 @@ export function RecapPopupModal({
 
   return (
     <Dialog open={open} onOpenChange={handleDismiss}>
-      <DialogContent className="max-w-lg p-0 flex flex-col max-h-[90dvh] overflow-hidden">
+      <DialogContent className="max-w-lg p-0 flex flex-col overflow-hidden">
         {/* Fixed Header + 3-number divider summary */}
         <div className="px-5 sm:px-6 pt-5 pb-4 border-b border-[var(--border)] shrink-0">
           <DialogHeader className="mb-0">

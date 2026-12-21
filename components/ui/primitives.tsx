@@ -304,7 +304,7 @@ export function Toggle({
         onClick={() => onCheckedChange(!checked)}
         className={cn(
           "relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors border-0 p-0.5",
-          checked ? "bg-[var(--primary)]" : "bg-[var(--surface-elevated)]"
+          checked ? "bg-[var(--primary)]" : "bg-[var(--muted)]/35"
         )}
       >
         <span
@@ -333,7 +333,7 @@ export function DialogContent({
       <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/65 backdrop-blur-[2px] outflow-overlay-in" />
       <DialogPrimitive.Content
         className={cn(
-          "fixed left-1/2 top-1/2 z-50 w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 rounded-[12px] border border-[var(--border)] bg-[var(--surface-elevated)] p-5 sm:p-6 max-h-[calc(100dvh-2rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))] overflow-y-auto overscroll-contain outflow-dialog-in outflow-stage-body",
+          "fixed left-1/2 top-[calc(50%+(max(env(safe-area-inset-top,0px),16px)-env(safe-area-inset-bottom,0px))/2)] z-50 w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 rounded-[12px] border border-[var(--border)] bg-[var(--surface-elevated)] p-5 sm:p-6 max-h-[calc(100dvh-max(env(safe-area-inset-top,0px),24px)-env(safe-area-inset-bottom,0px)-4.5rem)] sm:max-h-[85dvh] overflow-y-auto overscroll-contain outflow-dialog-in outflow-stage-body",
           className
         )}
         {...props}
@@ -384,7 +384,7 @@ export function SheetContent({
       <DialogPrimitive.Content
         className={cn(
           "fixed z-50 bg-[var(--surface-elevated)] border-[var(--border)] overflow-y-auto overscroll-contain outflow-sheet-in outflow-stage-body",
-          "inset-x-0 bottom-0 max-h-[90dvh] rounded-t-[16px] border-t px-5 pt-3 pb-[calc(1.5rem+env(safe-area-inset-bottom))]",
+          "inset-x-0 bottom-0 max-h-[calc(100dvh-max(env(safe-area-inset-top,0px),24px)-2.5rem)] rounded-t-[16px] border-t px-5 pt-3 pb-[calc(1.5rem+env(safe-area-inset-bottom))]",
           "sm:inset-y-0 sm:right-0 sm:left-auto sm:bottom-auto sm:h-full sm:max-h-none sm:w-full sm:max-w-md sm:rounded-none sm:border-t-0 sm:border-l sm:p-6",
           className
         )}
