@@ -1,7 +1,8 @@
 "use client"
 
-import { useState, useTransition } from "react"
+import { useEffect, useState, useTransition } from "react"
 import Link from "next/link"
+import { useRouter } from "next/navigation"
 import { ChevronDown, Plus } from "lucide-react"
 import { saveTransaction, saveTransferAction } from "@/app/actions"
 import { IdempotencyInput } from "@/components/idempotency-input"
@@ -86,6 +87,7 @@ export function AddTransactionSheet({
   editing?: EditingTransactionDto | null
   editingTransfer?: EditingTransferDto | null
 }) {
+  const router = useRouter()
   const initialTab = editingTransfer ? "transfer" : "transaction"
   const [open, setOpen] = useState(defaultOpen || Boolean(editing) || Boolean(editingTransfer))
   const [activeTab, setActiveTab] = useState<"transaction" | "transfer">(initialTab)
@@ -93,16 +95,17 @@ export function AddTransactionSheet({
   const [formError, setFormError] = useState<string | null>(null)
   const [missingField, setMissingField] = useState<string | null>(null)
 
-  const initialMode: DirectionMode = editing
-    ? editing.type === "CREDIT"
-      ? "INCOME"
-      : editing.fundName ||
-          categories.find(c => c.id === editing.categoryId)?.requiresFundName
-        ? "INVESTMENT"
-        : "EXPENSE"
-    : "EXPENSE"
+  const deriveMode = (tx?: EditingTransactionDto | null): DirectionMode =>
+    tx
+      ? tx.type === "CREDIT"
+        ? "INCOME"
+        : tx.fundName ||
+            categories.find(c => c.id === tx.categoryId)?.requiresFundName
+          ? "INVESTMENT"
+          : "EXPENSE"
+      : "EXPENSE"
 
-  const [mode, setMode] = useState<DirectionMode>(initialMode)
+  const [mode, setMode] = useState<DirectionMode>(() => deriveMode(editing))
   const [accountId, setAccountId] = useState(editing?.accountId ?? "")
   const [subcategoryId, setSubcategoryId] = useState(editing?.subcategoryId ?? "")
   const [isRefund, setIsRefund] = useState(editing?.isRefund ?? false)
@@ -112,6 +115,29 @@ export function AddTransactionSheet({
     editingTransfer?.sourceAccountId ?? defaultFromAccountId
   )
   const [transferTo, setTransferTo] = useState(editingTransfer?.destinationAccountId ?? "")
+
+  // Sync drawer open state & controlled fields whenever URL-driven editing props change
+  useEffect(() => {
+    if (editing) {
+      setActiveTab("transaction")
+      setMode(deriveMode(editing))
+      setAccountId(editing.accountId)
+      setSubcategoryId(editing.subcategoryId)
+      setIsRefund(editing.isRefund)
+      setMoreOpen(Boolean(editing.description || editing.isRefund))
+      setFormError(null)
+      setMissingField(null)
+      setOpen(true)
+    } else if (editingTransfer) {
+      setActiveTab("transfer")
+      setTransferFrom(editingTransfer.sourceAccountId)
+      setTransferTo(editingTransfer.destinationAccountId)
+      setFormError(null)
+      setMissingField(null)
+      setOpen(true)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editing?.id, editing?.version, editingTransfer?.id, editingTransfer?.version])
 
   const activeAccounts = accounts.filter(a => !a.archivedAt)
   const canCreate =
@@ -274,6 +300,17 @@ export function AddTransactionSheet({
         type="button"
         size="sm"
         onClick={() => {
+          if (editing || editingTransfer) {
+            router.replace("/transactions", { scroll: false })
+          }
+          setActiveTab("transaction")
+          setMode("EXPENSE")
+          setAccountId("")
+          setSubcategoryId("")
+          setIsRefund(false)
+          setMoreOpen(false)
+          setTransferFrom(defaultFromAccountId)
+          setTransferTo("")
           setFormError(null)
           setMissingField(null)
           setOpen(true)
@@ -290,6 +327,9 @@ export function AddTransactionSheet({
           if (!next) {
             setFormError(null)
             setMissingField(null)
+            if (editing || editingTransfer) {
+              router.replace("/transactions", { scroll: false })
+            }
           }
         }}
       >
@@ -346,7 +386,12 @@ export function AddTransactionSheet({
                   first.
                 </p>
               ) : (
-                <form onSubmit={handleTransactionSubmit} noValidate className="space-y-4">
+                <form
+                  key={editing ? `edit-tx-${editing.id}-${editing.version}` : "new-tx"}
+                  onSubmit={handleTransactionSubmit}
+                  noValidate
+                  className="space-y-4"
+                >
                   <IdempotencyInput />
                   <input type="hidden" name="type" value={wireType} />
                   {editing && <input type="hidden" name="id" value={editing.id} />}
@@ -538,7 +583,12 @@ export function AddTransactionSheet({
             </TabsContent>
 
             <TabsContent value="transfer" className="mt-0">
-              <form onSubmit={handleTransferSubmit} noValidate className="space-y-4">
+              <form
+                key={editingTransfer ? `edit-tr-${editingTransfer.id}-${editingTransfer.version}` : "new-tr"}
+                onSubmit={handleTransferSubmit}
+                noValidate
+                className="space-y-4"
+              >
                 <IdempotencyInput />
                 <input type="hidden" name="returnTo" value="/transactions" />
                 {editingTransfer && <input type="hidden" name="id" value={editingTransfer.id} />}

@@ -337,8 +337,12 @@ export function TransactionsLedgerClient({
           setError(err instanceof Error ? err.message : "Failed to load transactions.")
         }
       } finally {
-        setLoading(false)
-        setLoadingMore(false)
+        // Ignore aborted older requests so loading skeleton stays visible until the latest request finishes
+        if (append) {
+          setLoadingMore(false)
+        } else if (!signal || abortRef.current?.signal === signal) {
+          setLoading(false)
+        }
       }
     },
     []

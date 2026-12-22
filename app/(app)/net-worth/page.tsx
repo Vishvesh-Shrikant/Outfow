@@ -14,6 +14,12 @@ import { IdempotencyInput } from "@/components/idempotency-input"
 import { MonthlyValuationModal } from "@/components/monthly-valuation-modal"
 import { StatusBanner } from "@/components/status-banner"
 import { HoldToConfirmButton } from "@/components/ui/hold-to-confirm-button"
+import {
+  InlineEditCancelButton,
+  InlineEditContent,
+  InlineEditScope,
+  InlineEditTrigger,
+} from "@/components/ui/inline-edit-expand"
 import { Money } from "@/components/ui/money"
 import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, PageHeader } from "@/components/ui/primitives"
 import { ChartCardSkeleton, ListCardSkeleton, MetricGridSkeleton } from "@/components/ui/skeletons"
@@ -361,11 +367,12 @@ async function LiabilitiesSection({
               {liabilitiesData.items.map(l => (
                 <div
                   key={l.id}
-                  className={`rounded-xl border border-[var(--border)] bg-[var(--surface-elevated)] p-3.5 space-y-3 text-xs ${
+                  className={`rounded-xl border border-[var(--border)] bg-[var(--surface-elevated)] p-3.5 flex flex-col gap-3 text-xs ${
                     l.status === "ARCHIVED" ? "opacity-65" : ""
                   }`}
                 >
-                  <div className="flex items-start justify-between gap-2">
+                  <InlineEditScope defaultOpen={editingLiab?.id === l.id}>
+                  <div className="flex items-start justify-between gap-2 flex-1">
                     <div>
                       <div className="flex items-center gap-2 flex-wrap">
                         <strong className="text-sm">{l.name}</strong>
@@ -387,6 +394,7 @@ async function LiabilitiesSection({
                     </strong>
                   </div>
 
+                  <div className="mt-auto space-y-3">
                   {l.status === "ACTIVE" && (
                     <form action={updateLiabilityValuationAction} className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 items-end">
                       <IdempotencyInput />
@@ -418,9 +426,7 @@ async function LiabilitiesSection({
                   )}
 
                   <div className="flex flex-wrap items-center gap-2">
-                    <Button asChild size="sm" variant="ghost">
-                      <Link href={`/net-worth?editLiability=${l.id}`}>Edit</Link>
-                    </Button>
+                    <InlineEditTrigger label="Edit" ariaLabel={`Edit ${l.name}`} />
                     {l.status === "ACTIVE" && (
                       <form action={settleLiabilityAction}>
                         <input type="hidden" name="liabilityId" value={l.id} />
@@ -447,6 +453,58 @@ async function LiabilitiesSection({
                       )}
                     </form>
                   </div>
+
+                  <InlineEditContent>
+                    <form
+                      action={saveLiabilityAction}
+                      className="rounded-[10px] border border-[var(--border)] bg-[var(--surface)] p-3.5 grid grid-cols-1 sm:grid-cols-2 gap-3 items-end"
+                    >
+                      <IdempotencyInput />
+                      <input type="hidden" name="id" value={l.id} />
+                      <label className="field">
+                        Name
+                        <input name="name" required maxLength={150} defaultValue={l.name} />
+                      </label>
+                      <label className="field">
+                        Type
+                        <select name="liabilityType" defaultValue={l.liabilityType}>
+                          {Object.entries(LIABILITY_TYPE_LABELS).map(([val, label]) => (
+                            <option key={val} value={val}>
+                              {label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="field">
+                        Lender / Institution
+                        <input
+                          name="institution"
+                          maxLength={100}
+                          defaultValue={l.institution ?? ""}
+                        />
+                      </label>
+                      <label className="field">
+                        Original principal
+                        <input
+                          name="originalPrincipal"
+                          inputMode="decimal"
+                          defaultValue={l.originalPrincipal ?? ""}
+                        />
+                      </label>
+                      <label className="field sm:col-span-2">
+                        Notes (optional)
+                        <input name="notes" maxLength={500} defaultValue={l.notes ?? ""} />
+                      </label>
+                      <div className="flex items-center justify-end gap-2 sm:col-span-2">
+                        <InlineEditCancelButton />
+                        <Button type="submit" size="sm">
+                          Save details
+                        </Button>
+                      </div>
+                    </form>
+                  </InlineEditContent>
+                  </div>
+                  </InlineEditScope>
                 </div>
               ))}
             </div>

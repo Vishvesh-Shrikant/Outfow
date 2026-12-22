@@ -344,70 +344,84 @@ export function UserMenu({
         <span className="hidden sm:inline max-w-[120px] truncate text-[13px] text-[var(--text)]">
           {userName}
         </span>
-        <ChevronDown className="h-3.5 w-3.5 text-[var(--muted)]" aria-hidden="true" />
+        <ChevronDown
+          className={cn(
+            "h-3.5 w-3.5 text-[var(--muted)] transition-transform duration-200",
+            open && "rotate-180"
+          )}
+          aria-hidden="true"
+        />
       </button>
 
-      {open && (
-        <div
-          role="menu"
-          className="absolute right-0 top-[calc(100%+6px)] z-50 w-56 rounded-[12px] border border-[var(--border)] bg-[var(--surface-elevated)] p-1.5"
-        >
-          <div className="px-2.5 py-2 border-b border-[var(--border)]">
-            <p className="text-[13px] font-medium text-[var(--text)] truncate m-0">{userName}</p>
-            <p className="text-[11px] text-[var(--muted)] m-0 mt-0.5">Synced {syncedTimeLabel}</p>
-          </div>
-
-          <div className="py-1">
-            <Link
-              href="/categories"
-              role="menuitem"
-              onClick={() => setOpen(false)}
-              className="flex items-center gap-2.5 rounded-[8px] px-2.5 py-2 text-[13px] text-[var(--text-secondary)] hover:text-[var(--text)] hover:bg-[var(--hover-bg)] no-underline"
-            >
-              <FolderKanban className="h-3.5 w-3.5 text-[var(--muted)]" />
-              Categories
-            </Link>
-            <Link
-              href="/settings"
-              role="menuitem"
-              onClick={() => setOpen(false)}
-              className="flex items-center gap-2.5 rounded-[8px] px-2.5 py-2 text-[13px] text-[var(--text-secondary)] hover:text-[var(--text)] hover:bg-[var(--hover-bg)] no-underline"
-            >
-              <Settings className="h-3.5 w-3.5 text-[var(--muted)]" />
-              Settings
-            </Link>
-            <button
-              type="button"
-              role="menuitem"
-              onClick={cycleTheme}
-              className="flex w-full items-center justify-between gap-2.5 rounded-[8px] px-2.5 py-2 text-[13px] text-[var(--text-secondary)] hover:text-[var(--text)] hover:bg-[var(--hover-bg)] text-left"
-            >
-              <span className="inline-flex items-center gap-2.5">
-                <IconCrossfade
-                  showSecond={theme === "light"}
-                  first={<Moon className="h-3.5 w-3.5 text-[var(--muted)]" />}
-                  second={<Sun className="h-3.5 w-3.5 text-[var(--muted)]" />}
-                />
-                Theme
-              </span>
-              <span className="text-xs capitalize text-[var(--muted)]">{theme}</span>
-            </button>
-          </div>
-
-          <div className="pt-1 border-t border-[var(--border)]">
-            <form action={logoutAction}>
-              <button
-                type="submit"
-                role="menuitem"
-                className="flex w-full items-center gap-2.5 rounded-[8px] px-2.5 py-2 text-[13px] text-[var(--text-secondary)] hover:text-[var(--debit)] hover:bg-[var(--hover-bg)] text-left"
-              >
-                <LogOut className="h-3.5 w-3.5" />
-                Sign out
-              </button>
-            </form>
-          </div>
+      <div
+        role="menu"
+        aria-hidden={!open}
+        className={cn(
+          "absolute right-0 top-[calc(100%+6px)] z-50 w-56 rounded-[12px] border border-[var(--border)] bg-[var(--surface-elevated)] p-1.5 origin-top-right transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]",
+          open
+            ? "opacity-100 scale-100 translate-y-0 pointer-events-auto"
+            : "opacity-0 scale-95 -translate-y-1.5 pointer-events-none"
+        )}
+      >
+        <div className="px-2.5 py-2 border-b border-[var(--border)]">
+          <p className="text-[13px] font-medium text-[var(--text)] truncate m-0">{userName}</p>
+          <p className="text-[11px] text-[var(--muted)] m-0 mt-0.5">Synced {syncedTimeLabel}</p>
         </div>
-      )}
+
+        <div className="py-1">
+          <Link
+            href="/categories"
+            role="menuitem"
+            tabIndex={open ? 0 : -1}
+            onClick={() => setOpen(false)}
+            className="flex items-center gap-2.5 rounded-[8px] px-2.5 py-2 text-[13px] text-[var(--text-secondary)] hover:text-[var(--text)] hover:bg-[var(--hover-bg)] no-underline"
+          >
+            <FolderKanban className="h-3.5 w-3.5 text-[var(--muted)]" />
+            Categories
+          </Link>
+          <Link
+            href="/settings"
+            role="menuitem"
+            tabIndex={open ? 0 : -1}
+            onClick={() => setOpen(false)}
+            className="flex items-center gap-2.5 rounded-[8px] px-2.5 py-2 text-[13px] text-[var(--text-secondary)] hover:text-[var(--text)] hover:bg-[var(--hover-bg)] no-underline"
+          >
+            <Settings className="h-3.5 w-3.5 text-[var(--muted)]" />
+            Settings
+          </Link>
+          <button
+            type="button"
+            role="menuitem"
+            tabIndex={open ? 0 : -1}
+            onClick={cycleTheme}
+            className="flex w-full items-center justify-between gap-2.5 rounded-[8px] px-2.5 py-2 text-[13px] text-[var(--text-secondary)] hover:text-[var(--text)] hover:bg-[var(--hover-bg)] text-left"
+          >
+            <span className="inline-flex items-center gap-2.5">
+              <IconCrossfade
+                showSecond={theme === "light"}
+                first={<Moon className="h-3.5 w-3.5 text-[var(--muted)]" />}
+                second={<Sun className="h-3.5 w-3.5 text-[var(--muted)]" />}
+              />
+              Theme
+            </span>
+            <span className="text-xs capitalize text-[var(--muted)]">{theme}</span>
+          </button>
+        </div>
+
+        <div className="pt-1 border-t border-[var(--border)]">
+          <form action={logoutAction}>
+            <button
+              type="submit"
+              role="menuitem"
+              tabIndex={open ? 0 : -1}
+              className="flex w-full items-center gap-2.5 rounded-[8px] px-2.5 py-2 text-[13px] text-[var(--text-secondary)] hover:text-[var(--debit)] hover:bg-[var(--hover-bg)] text-left"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              Sign out
+            </button>
+          </form>
+        </div>
+      </div>
     </div>
   )
 }
