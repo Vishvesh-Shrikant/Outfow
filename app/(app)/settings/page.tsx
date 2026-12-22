@@ -9,6 +9,7 @@ import {
 } from "@/app/actions"
 import { PushDeviceManager } from "@/components/push-device-manager"
 import { StatusBanner } from "@/components/status-banner"
+import { HoldToConfirmButton } from "@/components/ui/hold-to-confirm-button"
 import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, PageHeader } from "@/components/ui/primitives"
 import { ListCardSkeleton } from "@/components/ui/skeletons"
 import { listActiveSessions, requireAuthenticatedContext } from "@/lib/services/auth.service"
@@ -351,33 +352,34 @@ export default async function SettingsPage({
             <CardHeader>
               <CardTitle className="flex items-center gap-2 text-[var(--debit)]">
                 <ShieldAlert className="h-4 w-4" />
-                Delete Account Permanently
+                Delete account
               </CardTitle>
               <CardDescription>
-                Permanently deletes your account and all financial data.
+                Permanently removes your account and all financial data. Hold the button to confirm.
               </CardDescription>
             </CardHeader>
             <CardContent>
-              <details>
-                <summary className="text-xs font-semibold text-[var(--debit)] cursor-pointer">
-                  I want to permanently delete my account and all financial data
-                </summary>
-                <form action={deleteAccountAction} className="mt-3 flex flex-wrap items-end gap-2">
-                  <label className="field flex-1 min-w-[200px]">
-                    Type your email ({ctx.email}) to confirm
-                    <input
-                      name="confirmEmail"
-                      type="email"
-                      required
-                      placeholder={ctx.email ?? "you@example.com"}
-                    />
-                  </label>
-                  <Button type="submit" variant="destructive">
-                    <Trash2 className="h-4 w-4" />
-                    Confirm Permanent Purge
-                  </Button>
-                </form>
-              </details>
+              <form action={deleteAccountAction} className="flex flex-col sm:flex-row sm:items-end gap-3">
+                <label className="field flex-1 min-w-[200px]">
+                  Confirm email ({ctx.email})
+                  <input
+                    name="confirmEmail"
+                    type="email"
+                    required
+                    placeholder={ctx.email ?? "you@example.com"}
+                  />
+                </label>
+                <HoldToConfirmButton
+                  variant="destructive"
+                  size="default"
+                  durationMs={1200}
+                  holdingLabel="Keep holding…"
+                  className="w-full sm:w-auto"
+                >
+                  <Trash2 className="h-4 w-4" />
+                  Hold to delete account
+                </HoldToConfirmButton>
+              </form>
             </CardContent>
           </Card>
         </div>

@@ -4,6 +4,7 @@ import { CategoryDirection } from "@prisma/client"
 import { Archive, ArchiveRestore, Edit3, FolderKanban, Plus } from "lucide-react"
 import { archiveCategory, saveCategory } from "@/app/actions"
 import { StatusBanner } from "@/components/status-banner"
+import { HoldToConfirmButton } from "@/components/ui/hold-to-confirm-button"
 import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, PageHeader } from "@/components/ui/primitives"
 import { FormCardSkeleton, ListCardSkeleton } from "@/components/ui/skeletons"
 import { requireAuthenticatedContext } from "@/lib/services/auth.service"
@@ -200,9 +201,20 @@ async function CategoriesContent({
                       <form action={archiveCategory}>
                         <input type="hidden" name="id" value={cat.id} />
                         <input type="hidden" name="restore" value={isArchived ? "1" : "0"} />
-                        <Button type="submit" variant="ghost" size="sm" title={isArchived ? "Restore" : "Archive"}>
-                          {isArchived ? <ArchiveRestore className="h-3.5 w-3.5" /> : <Archive className="h-3.5 w-3.5" />}
-                        </Button>
+                        {isArchived ? (
+                          <Button type="submit" variant="ghost" size="sm" title="Restore">
+                            <ArchiveRestore className="h-3.5 w-3.5" />
+                          </Button>
+                        ) : (
+                          <HoldToConfirmButton
+                            variant="ghost"
+                            size="icon"
+                            ariaLabel={`Hold to archive ${cat.name}`}
+                            title="Hold to archive"
+                          >
+                            <Archive className="h-3.5 w-3.5" />
+                          </HoldToConfirmButton>
+                        )}
                       </form>
                     </div>
                   </CardHeader>
@@ -246,12 +258,23 @@ async function CategoriesContent({
                                 <input type="hidden" name="categoryId" value={cat.id} />
                                 <input type="hidden" name="id" value={sub.id} />
                                 <input type="hidden" name="restore" value={subArchived ? "1" : "0"} />
-                                <button
-                                  type="submit"
-                                  className="text-xs text-[var(--muted)] hover:text-[var(--text)] cursor-pointer bg-transparent border-0 p-1"
-                                >
-                                  {subArchived ? "Restore" : "Archive"}
-                                </button>
+                                {subArchived ? (
+                                  <button
+                                    type="submit"
+                                    className="text-xs text-[var(--muted)] hover:text-[var(--text)] cursor-pointer bg-transparent border-0 p-1"
+                                  >
+                                    Restore
+                                  </button>
+                                ) : (
+                                  <HoldToConfirmButton
+                                    variant="ghost"
+                                    size="sm"
+                                    holdingLabel="Hold…"
+                                    className="h-7 px-2 text-xs"
+                                  >
+                                    Archive
+                                  </HoldToConfirmButton>
+                                )}
                               </form>
                             </div>
                           </li>

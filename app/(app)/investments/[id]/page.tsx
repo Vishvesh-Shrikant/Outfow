@@ -9,6 +9,7 @@ import {
 import { InvestmentValuationLineChart } from "@/components/charts/wealth-charts"
 import { IdempotencyInput } from "@/components/idempotency-input"
 import { StatusBanner } from "@/components/status-banner"
+import { HoldToConfirmButton } from "@/components/ui/hold-to-confirm-button"
 import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/primitives"
 import { db } from "@/lib/db"
 import { requireAuthenticatedContext } from "@/lib/services/auth.service"
@@ -453,7 +454,9 @@ export default async function InvestmentDetailPage({
             <form action={transitionInvestmentAction}>
               <input type="hidden" name="investmentId" value={inv.id} />
               <input type="hidden" name="action" value="ARCHIVE" />
-              <Button type="submit" size="sm" variant="ghost">Archive</Button>
+              <HoldToConfirmButton variant="ghost" size="sm" holdingLabel="Holding…">
+                Hold to archive
+              </HoldToConfirmButton>
             </form>
           </CardContent>
         </Card>

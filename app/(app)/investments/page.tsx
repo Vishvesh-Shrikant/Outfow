@@ -16,6 +16,7 @@ import {
 import { IdempotencyInput } from "@/components/idempotency-input"
 import { MonthlyValuationModal } from "@/components/monthly-valuation-modal"
 import { StatusBanner } from "@/components/status-banner"
+import { HoldToConfirmButton } from "@/components/ui/hold-to-confirm-button"
 import { Money } from "@/components/ui/money"
 import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, PageHeader, Section, SectionHeader } from "@/components/ui/primitives"
 import { ChartCardSkeleton, FormCardSkeleton, ListCardSkeleton, MetricGridSkeleton } from "@/components/ui/skeletons"
@@ -288,10 +289,13 @@ async function InvestmentsPortfolioSection({
                       inv.status !== "ACTIVE" ? "opacity-75" : ""
                     }`}
                   >
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
+                    <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2.5 sm:gap-4">
+                      <div className="min-w-0 space-y-1.5">
                         <div className="flex items-center gap-2 flex-wrap">
-                          <Link href={`/investments/${inv.id}`} className="text-sm font-semibold hover:text-[var(--primary)] no-underline">
+                          <Link
+                            href={`/investments/${inv.id}`}
+                            className="text-sm font-semibold leading-snug text-[var(--text)] hover:text-[var(--primary)] no-underline"
+                          >
                             {inv.name}
                           </Link>
                           {inv.status !== "ACTIVE" && <Badge tone="neutral">{inv.status}</Badge>}
@@ -308,14 +312,14 @@ async function InvestmentsPortfolioSection({
                             </Badge>
                           )}
                         </div>
-                        <span className="text-[var(--muted)] block mt-0.5 tabular-nums">
+                        <p className="text-[var(--muted)] leading-relaxed tabular-nums m-0">
                           {INVESTMENT_TYPE_LABELS[inv.investmentType]} ·{" "}
                           {inv.institution ? `${inv.institution} · ` : ""}
                           Valued {inv.latestValuationDateStr ?? "—"}
                           {inv.currentCostBasis ? ` · Cost ${formatINR(inv.currentCostBasis)}` : " · No cost basis"}
-                        </span>
+                        </p>
                         {(Number(inv.recentContributionsAmount) > 0 || Number(inv.recentWithdrawalsAmount) > 0) && (
-                          <span className="text-[11px] text-[var(--primary)] block mt-0.5 tabular-nums">
+                          <p className="text-[11px] text-[var(--primary)] tabular-nums m-0">
                             {Number(inv.recentContributionsAmount) > 0
                               ? `+${formatINR(inv.recentContributionsAmount)} contributed`
                               : ""}
@@ -326,18 +330,18 @@ async function InvestmentsPortfolioSection({
                               ? `-${formatINR(inv.recentWithdrawalsAmount)} withdrawn`
                               : ""}
                             {" since last valuation"}
-                          </span>
+                          </p>
                         )}
                       </div>
-                      <div className="text-right tabular-nums shrink-0">
-                        <strong className="text-base inline-flex items-baseline gap-1">
+                      <div className="flex items-baseline justify-between gap-2 pt-2 border-t border-[var(--border)]/60 sm:border-t-0 sm:pt-0 sm:flex-col sm:items-end sm:justify-start sm:text-right tabular-nums shrink-0">
+                        <strong className="text-base font-semibold text-[var(--text)] inline-flex items-baseline gap-1">
                           <span>{formatINR(inv.isEstimatedValuation ? inv.estimatedMarketValue : inv.latestMarketValue)}</span>
                           {inv.isEstimatedValuation && (
                             <span className="text-[11px] font-normal text-[var(--muted)]">est.</span>
                           )}
                         </strong>
                         {inv.unrealisedGainLoss !== null && (
-                          <span className={isNeg ? "text-[var(--debit)]" : "text-[var(--credit)]"}>
+                          <span className={`text-xs font-medium ${isNeg ? "text-[var(--debit)]" : "text-[var(--credit)]"}`}>
                             {formatINR(inv.unrealisedGainLoss, { signed: true })}
                             {inv.absoluteReturnPct !== null ? ` (${inv.absoluteReturnPct}%)` : ""}
                           </span>
@@ -394,19 +398,17 @@ async function InvestmentsPortfolioSection({
                       <form action={transitionInvestmentAction} className="ml-auto">
                         <input type="hidden" name="investmentId" value={inv.id} />
                         <input type="hidden" name="action" value={inv.status === "ACTIVE" ? "ARCHIVE" : "ACTIVATE"} />
-                        <Button type="submit" size="sm" variant="ghost">
-                          {inv.status === "ACTIVE" ? (
-                            <>
-                              <Archive className="h-3.5 w-3.5" />
-                              Archive
-                            </>
-                          ) : (
-                            <>
-                              <ArchiveRestore className="h-3.5 w-3.5" />
-                              Restore
-                            </>
-                          )}
-                        </Button>
+                        {inv.status === "ACTIVE" ? (
+                          <HoldToConfirmButton variant="ghost" size="sm" holdingLabel="Holding…">
+                            <Archive className="h-3.5 w-3.5" />
+                            Archive
+                          </HoldToConfirmButton>
+                        ) : (
+                          <Button type="submit" size="sm" variant="ghost">
+                            <ArchiveRestore className="h-3.5 w-3.5" />
+                            Restore
+                          </Button>
+                        )}
                       </form>
                     </div>
                   </div>

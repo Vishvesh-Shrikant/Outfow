@@ -6,6 +6,7 @@ import { ArrowLeftRight, Filter, MoreHorizontal, Search } from "lucide-react"
 import { voidTransaction, voidTransferAction } from "@/app/actions"
 import { IdempotencyInput } from "@/components/idempotency-input"
 import { CustomSelect } from "@/components/ui/custom-select"
+import { HoldToConfirmButton } from "@/components/ui/hold-to-confirm-button"
 import { Money } from "@/components/ui/money"
 import { Badge, Button, EmptyState, Toggle } from "@/components/ui/primitives"
 import { LedgerTableSkeleton } from "@/components/ui/skeletons"
@@ -215,9 +216,14 @@ function RowActionsMenu({
                 </label>
               )}
               <div className="flex items-center gap-1.5">
-                <Button type="submit" variant="destructive" size="sm" className="flex-1">
-                  Confirm void
-                </Button>
+                <HoldToConfirmButton
+                  variant="destructive"
+                  size="sm"
+                  holdingLabel="Holding…"
+                  className="flex-1 w-full"
+                >
+                  Hold to void
+                </HoldToConfirmButton>
                 <Button
                   type="button"
                   variant="ghost"
@@ -282,9 +288,18 @@ export function TransactionsLedgerClient({
   const [error, setError] = useState<string | null>(null)
 
   const activeFilterCount = countActiveFilters(activeFilters)
+  const abortRef = useRef<AbortController | null>(null)
+  const liveSearchTimerRef = useRef<number | null>(null)
+  const didMountRef = useRef(false)
 
   const fetchLedger = useCallback(
     async (targetFilters: LedgerFilterState, cursor?: string | null, append = false) => {
+      if (!append) {
+        abortRef.current?.abort()
+        abortRef.current = new AbortController()
+      }
+      const signal = !append ? abortRef.current?.signal : undefined
+
       const sp = buildSearchParams(targetFilters, cursor)
       const cacheKey = sp.toString()
       const hasCached = !append && !cursor && ledgerCache.has(cacheKey)
@@ -293,10 +308,19 @@ export function TransactionsLedgerClient({
         setLoadingMore(true)
       } else if (!hasCached) {
         setLoading(true)
+      } else {
+        const cached = ledgerCache.get(cacheKey)
+        if (cached) {
+          setItems(cached.items)
+          setNextCursor(cached.nextCursor)
+        }
       }
       setError(null)
       try {
-        const res = await fetch(`/api/transactions?${cacheKey}`, { cache: "no-store" })
+        const res = await fetch(`/api/transactions?${cacheKey}`, {
+          cache: "no-store",
+          signal,
+        })
         if (!res.ok) throw new Error("Could not load transactions.")
         const json = (await res.json()) as { items: LedgerRowDto[]; nextCursor: string | null }
         setItems(prev => {
@@ -308,6 +332,7 @@ export function TransactionsLedgerClient({
         })
         setNextCursor(json.nextCursor)
       } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") return
         if (!hasCached) {
           setError(err instanceof Error ? err.message : "Failed to load transactions.")
         }
@@ -322,6 +347,26 @@ export function TransactionsLedgerClient({
   useEffect(() => {
     fetchLedger(initialFilters, null, false)
   }, [fetchLedger, initialFilters])
+
+  // Live search: filter on every character typed with a brief debounce
+  useEffect(() => {
+    if (!didMountRef.current) {
+      didMountRef.current = true
+      return
+    }
+    if (liveSearchTimerRef.current) window.clearTimeout(liveSearchTimerRef.current)
+    liveSearchTimerRef.current = window.setTimeout(() => {
+      const nextFilters: LedgerFilterState = { ...activeFilters, q: filters.q }
+      setActiveFilters(nextFilters)
+      const qs = buildSearchParams(nextFilters).toString()
+      window.history.replaceState(null, "", qs ? `/transactions?${qs}` : "/transactions")
+      fetchLedger(nextFilters, null, false)
+    }, 180)
+    return () => {
+      if (liveSearchTimerRef.current) window.clearTimeout(liveSearchTimerRef.current)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filters.q])
 
   function applyFilters(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault()

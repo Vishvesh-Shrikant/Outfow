@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useState, useTransition } from "react"
 import Link from "next/link"
 import { ChevronDown, Plus } from "lucide-react"
 import { saveTransaction, saveTransferAction } from "@/app/actions"
@@ -67,6 +67,8 @@ export interface EditingTransferDto {
 
 type DirectionMode = "EXPENSE" | "INCOME" | "INVESTMENT"
 
+const AMOUNT_PATTERN = /^[0-9]{1,12}(\.[0-9]{1,2})?$/
+
 export function AddTransactionSheet({
   accounts,
   categories,
@@ -87,6 +89,9 @@ export function AddTransactionSheet({
   const initialTab = editingTransfer ? "transfer" : "transaction"
   const [open, setOpen] = useState(defaultOpen || Boolean(editing) || Boolean(editingTransfer))
   const [activeTab, setActiveTab] = useState<"transaction" | "transfer">(initialTab)
+  const [isPending, startTransition] = useTransition()
+  const [formError, setFormError] = useState<string | null>(null)
+  const [missingField, setMissingField] = useState<string | null>(null)
 
   const initialMode: DirectionMode = editing
     ? editing.type === "CREDIT"
@@ -161,14 +166,133 @@ export function AddTransactionSheet({
   const showFundField = mode === "INVESTMENT" || Boolean(selectedCategory?.requiresFundName)
   const wireType = mode === "INCOME" ? "CREDIT" : "DEBIT"
 
+  function handleTransactionSubmit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault()
+    setFormError(null)
+    setMissingField(null)
+
+    const fd = new FormData(e.currentTarget)
+    const rawAmount = String(fd.get("amount") || "").replace(/[,₹\s]/g, "").trim()
+    if (!AMOUNT_PATTERN.test(rawAmount) || Number(rawAmount) <= 0) {
+      setMissingField("amount")
+      setFormError("Enter a valid positive amount (up to 2 decimal places).")
+      return
+    }
+    fd.set("amount", rawAmount)
+
+    if (!accountId) {
+      setMissingField("accountId")
+      setFormError("Select an account.")
+      return
+    }
+    fd.set("accountId", accountId)
+
+    if (!subcategoryId) {
+      setMissingField("subcategoryId")
+      setFormError("Select a category.")
+      return
+    }
+    fd.set("subcategoryId", subcategoryId)
+
+    const dateVal = String(fd.get("date") || "").trim()
+    if (!dateVal) {
+      setMissingField("date")
+      setFormError("Choose a date.")
+      return
+    }
+
+    if (selectedCategory?.requiresFundName && !String(fd.get("fundName") || "").trim()) {
+      setMissingField("fundName")
+      setFormError("Enter the fund or instrument name.")
+      return
+    }
+
+    startTransition(async () => {
+      try {
+        await saveTransaction(fd)
+        setOpen(false)
+      } catch (err) {
+        // Next.js redirect() throws a special digest error; let it propagate normally.
+        if (err && typeof err === "object" && "digest" in err) {
+          setOpen(false)
+          throw err
+        }
+        setFormError(err instanceof Error ? err.message : "Could not save transaction.")
+      }
+    })
+  }
+
+  function handleTransferSubmit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault()
+    setFormError(null)
+    setMissingField(null)
+
+    const fd = new FormData(e.currentTarget)
+    const rawAmount = String(fd.get("amount") || "").replace(/[,₹\s]/g, "").trim()
+    if (!AMOUNT_PATTERN.test(rawAmount) || Number(rawAmount) <= 0) {
+      setMissingField("amount")
+      setFormError("Enter a valid positive amount (up to 2 decimal places).")
+      return
+    }
+    fd.set("amount", rawAmount)
+
+    if (!transferFrom) {
+      setMissingField("sourceAccountId")
+      setFormError("Select a source account.")
+      return
+    }
+    if (!transferTo) {
+      setMissingField("destinationAccountId")
+      setFormError("Select a destination account.")
+      return
+    }
+    if (transferFrom === transferTo) {
+      setMissingField("destinationAccountId")
+      setFormError("Source and destination accounts must be different.")
+      return
+    }
+    fd.set("sourceAccountId", transferFrom)
+    fd.set("destinationAccountId", transferTo)
+
+    startTransition(async () => {
+      try {
+        await saveTransferAction(fd)
+        setOpen(false)
+      } catch (err) {
+        if (err && typeof err === "object" && "digest" in err) {
+          setOpen(false)
+          throw err
+        }
+        setFormError(err instanceof Error ? err.message : "Could not save transfer.")
+      }
+    })
+  }
+
   return (
     <>
-      <Button type="button" size="sm" onClick={() => setOpen(true)}>
+      <Button
+        type="button"
+        size="sm"
+        onClick={() => {
+          setFormError(null)
+          setMissingField(null)
+          setOpen(true)
+        }}
+      >
         <Plus className="h-4 w-4" />
-        Add
+        Add transaction
       </Button>
 
-      <Sheet open={open} onOpenChange={setOpen}>
+      <Sheet
+        open={open}
+        onOpenChange={next => {
+          setOpen(next)
+          if (!next) {
+            setFormError(null)
+            setMissingField(null)
+          }
+        }}
+      >
         <SheetContent>
           <DialogHeader>
             <DialogTitle>
@@ -176,16 +300,29 @@ export function AddTransactionSheet({
                 ? "Edit transaction"
                 : editingTransfer
                   ? "Edit transfer"
-                  : "Add entry"}
+                  : "Add transaction"}
             </DialogTitle>
             <DialogDescription>
               For credit card purchases, choose Expense and select the card.
             </DialogDescription>
           </DialogHeader>
 
+          {formError && (
+            <div
+              role="alert"
+              className="mb-4 rounded-[8px] bg-[var(--debit-bg)] px-3 py-2 text-xs text-[var(--debit)]"
+            >
+              {formError}
+            </div>
+          )}
+
           <Tabs
             value={activeTab}
-            onValueChange={v => setActiveTab(v as "transaction" | "transfer")}
+            onValueChange={v => {
+              setActiveTab(v as "transaction" | "transfer")
+              setFormError(null)
+              setMissingField(null)
+            }}
             className="space-y-5"
           >
             <TabsList className="w-full grid grid-cols-2">
@@ -209,7 +346,7 @@ export function AddTransactionSheet({
                   first.
                 </p>
               ) : (
-                <form action={saveTransaction} className="space-y-4">
+                <form onSubmit={handleTransactionSubmit} noValidate className="space-y-4">
                   <IdempotencyInput />
                   <input type="hidden" name="type" value={wireType} />
                   {editing && <input type="hidden" name="id" value={editing.id} />}
@@ -261,11 +398,11 @@ export function AddTransactionSheet({
                       <input
                         name="amount"
                         inputMode="decimal"
-                        required
-                        pattern="[0-9]{1,12}([.][0-9]{1,2})?"
                         defaultValue={editing?.amount ?? ""}
                         placeholder="0.00"
-                        className="!h-12 !pl-8 !text-xl !font-semibold tabular-nums"
+                        className={`!h-12 !pl-8 !text-xl !font-semibold tabular-nums ${
+                          missingField === "amount" ? "!border-[var(--debit)]" : ""
+                        }`}
                       />
                     </div>
                   </label>
@@ -278,9 +415,13 @@ export function AddTransactionSheet({
                     <CustomSelect
                       name="accountId"
                       value={accountId}
-                      onValueChange={setAccountId}
+                      onValueChange={val => {
+                        setAccountId(val)
+                        if (missingField === "accountId") setMissingField(null)
+                      }}
                       options={accountOptions}
                       placeholder="Select account"
+                      error={missingField === "accountId"}
                       required
                     />
                   </div>
@@ -293,9 +434,13 @@ export function AddTransactionSheet({
                     <CustomSelect
                       name="subcategoryId"
                       value={subcategoryId}
-                      onValueChange={setSubcategoryId}
+                      onValueChange={val => {
+                        setSubcategoryId(val)
+                        if (missingField === "subcategoryId") setMissingField(null)
+                      }}
                       options={filteredCategoryOptions}
                       placeholder="Select category"
+                      error={missingField === "subcategoryId"}
                       required
                     />
                   </div>
@@ -306,8 +451,8 @@ export function AddTransactionSheet({
                     <input
                       name="date"
                       type="date"
-                      required
                       defaultValue={editing?.dateStr ?? todayStr}
+                      className={missingField === "date" ? "!border-[var(--debit)]" : ""}
                     />
                   </label>
 
@@ -318,53 +463,69 @@ export function AddTransactionSheet({
                       <input
                         name="fundName"
                         maxLength={150}
-                        required={Boolean(selectedCategory?.requiresFundName)}
                         defaultValue={editing?.fundName ?? ""}
                         placeholder="e.g. Parag Parikh Flexi Cap"
+                        className={missingField === "fundName" ? "!border-[var(--debit)]" : ""}
                       />
                     </label>
                   )}
 
-                  {/* More details (collapsed) */}
+                  {/* More details (smooth accordion) */}
                   <div className="pt-1 border-t border-[var(--border)]">
                     <button
                       type="button"
+                      aria-expanded={moreOpen}
                       onClick={() => setMoreOpen(o => !o)}
                       className="flex w-full items-center justify-between py-2 text-[13px] font-medium text-[var(--text-secondary)] hover:text-[var(--text)]"
                     >
                       <span>More details</span>
                       <ChevronDown
-                        className={`h-4 w-4 text-[var(--muted)] transition-transform ${moreOpen ? "rotate-180" : ""}`}
+                        className={`h-4 w-4 text-[var(--muted)] transition-transform duration-200 ${moreOpen ? "rotate-180" : ""}`}
                       />
                     </button>
 
-                    {moreOpen && (
-                      <div className="space-y-4 pt-2">
-                        <label className="field">
-                          Description (optional)
-                          <input
-                            name="description"
-                            maxLength={500}
-                            defaultValue={editing?.description ?? ""}
-                            placeholder="Merchant, note, or reference"
-                          />
-                        </label>
+                    <div
+                      aria-hidden={!moreOpen}
+                      className={`grid transition-[grid-template-rows,opacity] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] -mx-1 ${
+                        moreOpen ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"
+                      }`}
+                    >
+                      <div className="overflow-hidden px-1">
+                        <div className="space-y-4 pt-2 pb-1.5">
+                          <label className="field">
+                            Description (optional)
+                            <input
+                              name="description"
+                              maxLength={500}
+                              defaultValue={editing?.description ?? ""}
+                              placeholder="Merchant, note, or reference"
+                            />
+                          </label>
 
-                        {mode === "INCOME" && (
-                          <Toggle
-                            name="isRefund"
-                            checked={isRefund}
-                            onCheckedChange={setIsRefund}
-                            label="Count as expense refund"
-                          />
-                        )}
+                          {mode === "INCOME" && (
+                            <Toggle
+                              name="isRefund"
+                              checked={isRefund}
+                              onCheckedChange={setIsRefund}
+                              label="Count as expense refund"
+                            />
+                          )}
+                        </div>
                       </div>
-                    )}
+                    </div>
                   </div>
 
                   <div className="flex items-center gap-2 pt-2">
-                    <Button type="submit" className="flex-1">
-                      {editing ? "Save changes" : "Add transaction"}
+                    <Button
+                      type="submit"
+                      disabled={isPending}
+                      className={`flex-1 ${isPending ? "outflow-submit-pending" : ""}`}
+                    >
+                      {isPending
+                        ? "Saving…"
+                        : editing
+                          ? "Save changes"
+                          : "Add transaction"}
                     </Button>
                     {editing && (
                       <Button asChild variant="secondary">
@@ -377,7 +538,7 @@ export function AddTransactionSheet({
             </TabsContent>
 
             <TabsContent value="transfer" className="mt-0">
-              <form action={saveTransferAction} className="space-y-4">
+              <form onSubmit={handleTransferSubmit} noValidate className="space-y-4">
                 <IdempotencyInput />
                 <input type="hidden" name="returnTo" value="/transactions" />
                 {editingTransfer && <input type="hidden" name="id" value={editingTransfer.id} />}
@@ -397,11 +558,11 @@ export function AddTransactionSheet({
                     <input
                       name="amount"
                       inputMode="decimal"
-                      required
-                      pattern="[0-9]{1,12}([.][0-9]{1,2})?"
                       defaultValue={editingTransfer?.amount ?? ""}
                       placeholder="0.00"
-                      className="!h-12 !pl-8 !text-xl !font-semibold tabular-nums"
+                      className={`!h-12 !pl-8 !text-xl !font-semibold tabular-nums ${
+                        missingField === "amount" ? "!border-[var(--debit)]" : ""
+                      }`}
                     />
                   </div>
                 </label>
@@ -413,9 +574,13 @@ export function AddTransactionSheet({
                   <CustomSelect
                     name="sourceAccountId"
                     value={transferFrom}
-                    onValueChange={setTransferFrom}
+                    onValueChange={val => {
+                      setTransferFrom(val)
+                      if (missingField === "sourceAccountId") setMissingField(null)
+                    }}
                     options={transferAccountOptions}
                     placeholder="Select source"
+                    error={missingField === "sourceAccountId"}
                     required
                   />
                 </div>
@@ -427,9 +592,13 @@ export function AddTransactionSheet({
                   <CustomSelect
                     name="destinationAccountId"
                     value={transferTo}
-                    onValueChange={setTransferTo}
+                    onValueChange={val => {
+                      setTransferTo(val)
+                      if (missingField === "destinationAccountId") setMissingField(null)
+                    }}
                     options={transferAccountOptions}
                     placeholder="Select destination"
+                    error={missingField === "destinationAccountId"}
                     required
                   />
                 </div>
@@ -439,7 +608,6 @@ export function AddTransactionSheet({
                   <input
                     name="date"
                     type="date"
-                    required
                     defaultValue={editingTransfer?.dateStr ?? todayStr}
                   />
                 </label>
@@ -455,8 +623,16 @@ export function AddTransactionSheet({
                 </label>
 
                 <div className="flex items-center gap-2 pt-2">
-                  <Button type="submit" className="flex-1">
-                    {editingTransfer ? "Save transfer" : "Record transfer"}
+                  <Button
+                    type="submit"
+                    disabled={isPending}
+                    className={`flex-1 ${isPending ? "outflow-submit-pending" : ""}`}
+                  >
+                    {isPending
+                      ? "Saving…"
+                      : editingTransfer
+                        ? "Save transfer"
+                        : "Record transfer"}
                   </Button>
                   {editingTransfer && (
                     <Button asChild variant="secondary">
