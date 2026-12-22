@@ -5,6 +5,12 @@ import { Archive, ArchiveRestore, Edit3, FolderKanban, Plus } from "lucide-react
 import { archiveCategory, saveCategory } from "@/app/actions"
 import { StatusBanner } from "@/components/status-banner"
 import { HoldToConfirmButton } from "@/components/ui/hold-to-confirm-button"
+import {
+  InlineEditCancelButton,
+  InlineEditContent,
+  InlineEditScope,
+  InlineEditTrigger,
+} from "@/components/ui/inline-edit-expand"
 import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, PageHeader } from "@/components/ui/primitives"
 import { FormCardSkeleton, ListCardSkeleton } from "@/components/ui/skeletons"
 import { requireAuthenticatedContext } from "@/lib/services/auth.service"
@@ -169,119 +175,182 @@ async function CategoriesContent({
               const isArchived = Boolean(cat.archivedAt)
               return (
                 <Card key={cat.id} className={isArchived ? "opacity-70" : ""}>
-                  <CardHeader className="flex flex-row items-start justify-between gap-2">
-                    <div className="space-y-1">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span
-                          aria-hidden="true"
-                          className="inline-block h-3 w-3 rounded-full shrink-0"
-                          style={{ backgroundColor: cat.color || "#6366F1" }}
-                        />
-                        <CardTitle>{cat.name}</CardTitle>
-                        {cat.excludeFromCashFlow && <Badge tone="delta">Excluded</Badge>}
-                        {isArchived && <Badge tone="neutral">Archived</Badge>}
+                  <InlineEditScope defaultOpen={editingCat?.id === cat.id}>
+                    <CardHeader className="flex flex-row items-start justify-between gap-2">
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span
+                            aria-hidden="true"
+                            className="inline-block h-3 w-3 rounded-full shrink-0"
+                            style={{ backgroundColor: cat.color || "#6366F1" }}
+                          />
+                          <CardTitle>{cat.name}</CardTitle>
+                          {cat.excludeFromCashFlow && <Badge tone="delta">Excluded</Badge>}
+                          {isArchived && <Badge tone="neutral">Archived</Badge>}
+                        </div>
+                        <CardDescription>
+                          {[
+                            DIRECTION_LABELS[cat.direction],
+                            cat.requiresFundName ? "Fund required" : null,
+                            `${cat._count.transactions} transactions`,
+                            `${cat.subcategories.length} subcategories`,
+                          ]
+                            .filter(Boolean)
+                            .join(" · ")}
+                        </CardDescription>
                       </div>
-                      <CardDescription>
-                        {[
-                          DIRECTION_LABELS[cat.direction],
-                          cat.requiresFundName ? "Fund required" : null,
-                          `${cat._count.transactions} transactions`,
-                          `${cat.subcategories.length} subcategories`,
-                        ]
-                          .filter(Boolean)
-                          .join(" · ")}
-                      </CardDescription>
-                    </div>
-                    <div className="flex items-center gap-1">
-                      <Button asChild variant="ghost" size="sm">
-                        <Link href={`/categories?edit=${cat.id}`}>
-                          <Edit3 className="h-3.5 w-3.5" />
-                        </Link>
-                      </Button>
-                      <form action={archiveCategory}>
-                        <input type="hidden" name="id" value={cat.id} />
-                        <input type="hidden" name="restore" value={isArchived ? "1" : "0"} />
-                        {isArchived ? (
-                          <Button type="submit" variant="ghost" size="sm" title="Restore">
-                            <ArchiveRestore className="h-3.5 w-3.5" />
-                          </Button>
-                        ) : (
-                          <HoldToConfirmButton
-                            variant="ghost"
-                            size="icon"
-                            ariaLabel={`Hold to archive ${cat.name}`}
-                            title="Hold to archive"
-                          >
-                            <Archive className="h-3.5 w-3.5" />
-                          </HoldToConfirmButton>
-                        )}
-                      </form>
-                    </div>
-                  </CardHeader>
+                      <div className="flex items-center gap-1">
+                        <InlineEditTrigger ariaLabel={`Edit ${cat.name}`} />
+                        <form action={archiveCategory}>
+                          <input type="hidden" name="id" value={cat.id} />
+                          <input type="hidden" name="restore" value={isArchived ? "1" : "0"} />
+                          {isArchived ? (
+                            <Button type="submit" variant="ghost" size="sm" title="Restore">
+                              <ArchiveRestore className="h-3.5 w-3.5" />
+                            </Button>
+                          ) : (
+                            <HoldToConfirmButton
+                              variant="ghost"
+                              size="icon"
+                              ariaLabel={`Hold to archive ${cat.name}`}
+                              title="Hold to archive"
+                            >
+                              <Archive className="h-3.5 w-3.5" />
+                            </HoldToConfirmButton>
+                          )}
+                        </form>
+                      </div>
+                    </CardHeader>
 
-                  <CardContent className="space-y-2">
-                    <ul className="divide-y divide-[var(--border)] text-sm">
-                      {cat.subcategories.map(sub => {
-                        const subArchived = Boolean(sub.archivedAt)
-                        return (
-                          <li key={sub.id} className="py-2 flex items-center justify-between gap-2">
-                            <span className={subArchived ? "line-through text-[var(--muted)]" : ""}>
-                              {sub.name}
-                            </span>
-                            <div className="flex items-center gap-2">
-                              <details className="relative">
-                                <summary className="text-xs text-[var(--muted)] hover:text-[var(--text)] cursor-pointer list-none">
-                                  Rename
-                                </summary>
-                                <form
-                                  action={saveCategory}
-                                  className="mt-2 flex items-center gap-1.5"
-                                >
-                                  <input type="hidden" name="intent" value="subcategory" />
-                                  <input type="hidden" name="categoryId" value={cat.id} />
-                                  <input type="hidden" name="id" value={sub.id} />
-                                  <input
-                                    name="name"
-                                    defaultValue={sub.name}
-                                    required
-                                    maxLength={100}
-                                    className="h-8 text-xs py-1 px-2 w-32"
-                                  />
-                                  <Button type="submit" size="sm">
-                                    Save
-                                  </Button>
-                                </form>
-                              </details>
+                    <CardContent className="space-y-3">
+                      <InlineEditContent className="pt-0 pb-2">
+                        <form
+                          action={saveCategory}
+                          className="rounded-[10px] border border-[var(--border)] bg-[var(--surface-elevated)] p-3.5 space-y-3"
+                        >
+                          <input type="hidden" name="intent" value="category" />
+                          <input type="hidden" name="id" value={cat.id} />
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <label className="field">
+                              Name
+                              <input name="name" required maxLength={100} defaultValue={cat.name} />
+                            </label>
+                            <label className="field">
+                              Direction
+                              <select name="direction" defaultValue={cat.direction}>
+                                <option value="DEBIT">Debit</option>
+                                <option value="CREDIT">Credit</option>
+                                <option value="BOTH">Both</option>
+                              </select>
+                            </label>
+                            <label className="field">
+                              Color
+                              <input
+                                name="color"
+                                type="color"
+                                defaultValue={cat.color || "#3fb68b"}
+                                className="h-10 p-1 cursor-pointer"
+                              />
+                            </label>
+                            <label className="field">
+                              Icon key
+                              <input name="icon" maxLength={50} defaultValue={cat.icon ?? "tag"} />
+                            </label>
+                          </div>
+                          <div className="flex flex-wrap gap-3 text-xs text-[var(--muted)]">
+                            <label className="inline-flex items-center gap-2 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                name="requiresFundName"
+                                defaultChecked={cat.requiresFundName}
+                                className="min-h-0 h-4 w-4"
+                              />
+                              Require fund name
+                            </label>
+                            <label className="inline-flex items-center gap-2 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                name="excludeFromCashFlow"
+                                defaultChecked={cat.excludeFromCashFlow}
+                                className="min-h-0 h-4 w-4"
+                              />
+                              Exclude from cash flow
+                            </label>
+                          </div>
+                          <div className="flex items-center justify-end gap-2">
+                            <InlineEditCancelButton />
+                            <Button type="submit" size="sm">Save category</Button>
+                          </div>
+                        </form>
+                      </InlineEditContent>
 
-                              <form action={saveCategory}>
-                                <input type="hidden" name="intent" value="toggle-subcategory-archive" />
-                                <input type="hidden" name="categoryId" value={cat.id} />
-                                <input type="hidden" name="id" value={sub.id} />
-                                <input type="hidden" name="restore" value={subArchived ? "1" : "0"} />
-                                {subArchived ? (
-                                  <button
-                                    type="submit"
-                                    className="text-xs text-[var(--muted)] hover:text-[var(--text)] cursor-pointer bg-transparent border-0 p-1"
-                                  >
-                                    Restore
-                                  </button>
-                                ) : (
-                                  <HoldToConfirmButton
-                                    variant="ghost"
-                                    size="sm"
-                                    holdingLabel="Hold…"
-                                    className="h-7 px-2 text-xs"
-                                  >
-                                    Archive
-                                  </HoldToConfirmButton>
-                                )}
-                              </form>
-                            </div>
-                          </li>
-                        )
-                      })}
-                    </ul>
-                  </CardContent>
+                      <ul className="divide-y divide-[var(--border)] text-sm">
+                        {cat.subcategories.map(sub => {
+                          const subArchived = Boolean(sub.archivedAt)
+                          return (
+                            <li key={sub.id} className="py-2">
+                              <InlineEditScope>
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className={subArchived ? "line-through text-[var(--muted)]" : ""}>
+                                    {sub.name}
+                                  </span>
+                                  <div className="flex items-center gap-1.5">
+                                    <InlineEditTrigger
+                                      label="Rename"
+                                      hideIcon
+                                      ariaLabel={`Rename ${sub.name}`}
+                                      className="h-7 px-2 text-xs"
+                                    />
+                                    <form action={saveCategory}>
+                                      <input type="hidden" name="intent" value="toggle-subcategory-archive" />
+                                      <input type="hidden" name="categoryId" value={cat.id} />
+                                      <input type="hidden" name="id" value={sub.id} />
+                                      <input type="hidden" name="restore" value={subArchived ? "1" : "0"} />
+                                      {subArchived ? (
+                                        <button
+                                          type="submit"
+                                          className="text-xs text-[var(--muted)] hover:text-[var(--text)] cursor-pointer bg-transparent border-0 p-1"
+                                        >
+                                          Restore
+                                        </button>
+                                      ) : (
+                                        <HoldToConfirmButton
+                                          variant="ghost"
+                                          size="sm"
+                                          holdingLabel="Hold…"
+                                          className="h-7 px-2 text-xs"
+                                        >
+                                          Archive
+                                        </HoldToConfirmButton>
+                                      )}
+                                    </form>
+                                  </div>
+                                </div>
+                                <InlineEditContent className="pt-2 pb-1">
+                                  <form action={saveCategory} className="flex items-center gap-2">
+                                    <input type="hidden" name="intent" value="subcategory" />
+                                    <input type="hidden" name="categoryId" value={cat.id} />
+                                    <input type="hidden" name="id" value={sub.id} />
+                                    <input
+                                      name="name"
+                                      defaultValue={sub.name}
+                                      required
+                                      maxLength={100}
+                                      className="!h-9 text-xs flex-1"
+                                    />
+                                    <InlineEditCancelButton />
+                                    <Button type="submit" size="sm">
+                                      Save
+                                    </Button>
+                                  </form>
+                                </InlineEditContent>
+                              </InlineEditScope>
+                            </li>
+                          )
+                        })}
+                      </ul>
+                    </CardContent>
+                  </InlineEditScope>
                 </Card>
               )
             })}

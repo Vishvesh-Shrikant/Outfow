@@ -17,6 +17,12 @@ import { IdempotencyInput } from "@/components/idempotency-input"
 import { MonthlyValuationModal } from "@/components/monthly-valuation-modal"
 import { StatusBanner } from "@/components/status-banner"
 import { HoldToConfirmButton } from "@/components/ui/hold-to-confirm-button"
+import {
+  InlineEditCancelButton,
+  InlineEditContent,
+  InlineEditScope,
+  InlineEditTrigger,
+} from "@/components/ui/inline-edit-expand"
 import { Money } from "@/components/ui/money"
 import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, PageHeader, Section, SectionHeader } from "@/components/ui/primitives"
 import { ChartCardSkeleton, FormCardSkeleton, ListCardSkeleton, MetricGridSkeleton } from "@/components/ui/skeletons"
@@ -285,11 +291,12 @@ async function InvestmentsPortfolioSection({
                 return (
                   <div
                     key={inv.id}
-                    className={`rounded-xl border border-[var(--border)] bg-[var(--surface-elevated)] p-4 space-y-3 text-xs ${
+                    className={`rounded-xl border border-[var(--border)] bg-[var(--surface-elevated)] p-4 flex flex-col gap-3 text-xs ${
                       inv.status !== "ACTIVE" ? "opacity-75" : ""
                     }`}
                   >
-                    <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2.5 sm:gap-4">
+                    <InlineEditScope defaultOpen={editingInv?.id === inv.id}>
+                    <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2.5 sm:gap-4 flex-1">
                       <div className="min-w-0 space-y-1.5">
                         <div className="flex items-center gap-2 flex-wrap">
                           <Link
@@ -349,6 +356,7 @@ async function InvestmentsPortfolioSection({
                       </div>
                     </div>
 
+                    <div className="mt-auto space-y-3">
                     {inv.status === "ACTIVE" && (
                       <form action={updateInvestmentValuationAction} className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 items-end">
                         <IdempotencyInput />
@@ -389,12 +397,7 @@ async function InvestmentsPortfolioSection({
                           <Link href={`/investments/${inv.id}#withdraw`}>Withdraw</Link>
                         </Button>
                       )}
-                      <Button asChild size="sm" variant="ghost">
-                        <Link href={`/investments?editInv=${inv.id}`}>
-                          <Edit3 className="h-3.5 w-3.5" />
-                          Edit
-                        </Link>
-                      </Button>
+                      <InlineEditTrigger label="Edit" ariaLabel={`Edit ${inv.name}`} />
                       <form action={transitionInvestmentAction} className="ml-auto">
                         <input type="hidden" name="investmentId" value={inv.id} />
                         <input type="hidden" name="action" value={inv.status === "ACTIVE" ? "ARCHIVE" : "ACTIVATE"} />
@@ -411,6 +414,55 @@ async function InvestmentsPortfolioSection({
                         )}
                       </form>
                     </div>
+
+                    <InlineEditContent>
+                      <form
+                        action={saveInvestmentAction}
+                        className="rounded-[10px] border border-[var(--border)] bg-[var(--surface)] p-3.5 grid grid-cols-1 sm:grid-cols-2 gap-3 items-end"
+                      >
+                        <IdempotencyInput />
+                        <input type="hidden" name="id" value={inv.id} />
+                        <label className="field">
+                          Investment name
+                          <input name="name" required maxLength={150} defaultValue={inv.name} />
+                        </label>
+                        <label className="field">
+                          Type
+                          <select name="investmentType" defaultValue={inv.investmentType}>
+                            {Object.entries(INVESTMENT_TYPE_LABELS).map(([val, label]) => (
+                              <option key={val} value={val}>
+                                {label}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <label className="field">
+                          Platform / Institution
+                          <input
+                            name="institution"
+                            maxLength={100}
+                            defaultValue={inv.institution ?? ""}
+                            placeholder="e.g. Groww, Zerodha"
+                          />
+                        </label>
+                        <label className="field">
+                          Description (optional)
+                          <input
+                            name="description"
+                            maxLength={500}
+                            defaultValue={inv.description ?? ""}
+                          />
+                        </label>
+                        <div className="flex items-center justify-end gap-2 sm:col-span-2">
+                          <InlineEditCancelButton />
+                          <Button type="submit" size="sm">
+                            Save changes
+                          </Button>
+                        </div>
+                      </form>
+                    </InlineEditContent>
+                    </div>
+                    </InlineEditScope>
                   </div>
                 )
               })}

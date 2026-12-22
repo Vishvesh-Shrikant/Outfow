@@ -6,6 +6,12 @@ import { manageRecurring, saveRecurring } from "@/app/actions"
 import { IdempotencyInput } from "@/components/idempotency-input"
 import { StatusBanner } from "@/components/status-banner"
 import { HoldToConfirmButton } from "@/components/ui/hold-to-confirm-button"
+import {
+  InlineEditCancelButton,
+  InlineEditContent,
+  InlineEditScope,
+  InlineEditTrigger,
+} from "@/components/ui/inline-edit-expand"
 import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, PageHeader } from "@/components/ui/primitives"
 import { FormCardSkeleton, ListCardSkeleton } from "@/components/ui/skeletons"
 import { db } from "@/lib/db"
@@ -388,6 +394,7 @@ async function RecurringContent({
               const anchorDay = fromDbDate(schedule.recurrenceAnchor).slice(8, 10)
               return (
                 <Card key={schedule.id}>
+                  <InlineEditScope defaultOpen={editing?.id === schedule.id}>
                   <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
                     <div className="space-y-1">
                       <div className="flex items-center gap-2 flex-wrap">
@@ -422,12 +429,7 @@ async function RecurringContent({
 
                     {schedule.status !== "CANCELLED" && schedule.status !== "EXPIRED" && (
                       <div className="flex flex-wrap items-center gap-2">
-                        <Button asChild variant="ghost" size="sm">
-                          <Link href={`/recurring?edit=${schedule.id}`}>
-                            <Edit3 className="h-3.5 w-3.5" />
-                            Edit
-                          </Link>
-                        </Button>
+                        <InlineEditTrigger label="Edit" ariaLabel={`Edit ${schedule.name}`} />
 
                         {schedule.status === "ACTIVE" && (
                           <form action={manageRecurring}>
@@ -500,6 +502,121 @@ async function RecurringContent({
                   </CardHeader>
 
                   <CardContent>
+                    <InlineEditContent className="pt-0 pb-4">
+                      <form
+                        action={saveRecurring}
+                        className="rounded-[10px] border border-[var(--border)] bg-[var(--surface-elevated)] p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 items-end"
+                      >
+                        <input type="hidden" name="id" value={schedule.id} />
+                        <label className="field">
+                          Name
+                          <input name="name" required maxLength={150} defaultValue={schedule.name} />
+                        </label>
+                        <label className="field">
+                          Amount (INR)
+                          <input
+                            name="amount"
+                            required
+                            inputMode="decimal"
+                            defaultValue={schedule.amount.toFixed(2)}
+                          />
+                        </label>
+                        <label className="field">
+                          Frequency
+                          <select name="frequency" defaultValue={schedule.frequency}>
+                            {Object.entries(FREQ_LABELS).map(([val, label]) => (
+                              <option key={val} value={val}>
+                                {label}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <label className="field">
+                          Account
+                          <select name="accountId" defaultValue={schedule.accountId} required>
+                            {accounts.map(a => (
+                              <option key={a.id} value={a.id}>
+                                {a.name}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <label className="field">
+                          Category &amp; Subcategory
+                          <select name="subcategoryId" defaultValue={schedule.subcategoryId} required>
+                            {categories.map(cat => (
+                              <optgroup key={cat.id} label={cat.name}>
+                                {cat.subcategories.map(sub => (
+                                  <option key={sub.id} value={sub.id}>
+                                    {sub.name}
+                                  </option>
+                                ))}
+                              </optgroup>
+                            ))}
+                          </select>
+                        </label>
+                        <label className="field">
+                          Link to Investment (if SIP)
+                          <select name="investmentId" defaultValue={schedule.investmentId ?? ""}>
+                            <option value="">None</option>
+                            {investments.map(inv => (
+                              <option key={inv.id} value={inv.id}>
+                                {inv.name}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <label className="field">
+                          Recurrence Anchor Date
+                          <input
+                            name="date"
+                            type="date"
+                            defaultValue={fromDbDate(schedule.recurrenceAnchor)}
+                          />
+                        </label>
+                        <label className="field">
+                          End Date (optional)
+                          <input
+                            name="endDate"
+                            type="date"
+                            defaultValue={schedule.endDate ? fromDbDate(schedule.endDate) : ""}
+                          />
+                        </label>
+                        <label className="field">
+                          Fund Name (optional)
+                          <input
+                            name="fundName"
+                            maxLength={150}
+                            defaultValue={schedule.fundName ?? ""}
+                          />
+                        </label>
+                        <label className="field">
+                          Reminder Time ({timezone})
+                          <input
+                            name="reminderTime"
+                            type="time"
+                            defaultValue={formatReminderTime(schedule.reminderTime)}
+                          />
+                        </label>
+                        <label className="field">
+                          Lead Reminder (days)
+                          <input
+                            name="reminderLeadDays"
+                            type="number"
+                            min={0}
+                            max={30}
+                            defaultValue={schedule.reminderLeadDays}
+                          />
+                        </label>
+                        <div className="flex items-center justify-end gap-2 sm:col-span-2 lg:col-span-3">
+                          <InlineEditCancelButton />
+                          <Button type="submit" size="sm">
+                            Save changes
+                          </Button>
+                        </div>
+                      </form>
+                    </InlineEditContent>
+
                     <h3 className="text-xs font-semibold uppercase tracking-wide text-[var(--muted)] mb-2">
                       Recent Occurrences
                     </h3>
@@ -548,6 +665,7 @@ async function RecurringContent({
                       })}
                     </div>
                   </CardContent>
+                  </InlineEditScope>
                 </Card>
               )
             })

@@ -6,6 +6,12 @@ import { archiveAccount, rebuildAccountBalancesAction, saveAccount } from "@/app
 import { IdempotencyInput } from "@/components/idempotency-input"
 import { StatusBanner } from "@/components/status-banner"
 import { HoldToConfirmButton } from "@/components/ui/hold-to-confirm-button"
+import {
+  InlineEditCancelButton,
+  InlineEditContent,
+  InlineEditScope,
+  InlineEditTrigger,
+} from "@/components/ui/inline-edit-expand"
 import { Money } from "@/components/ui/money"
 import {
   Badge,
@@ -144,78 +150,142 @@ async function AccountsContent({
               return (
                 <li
                   key={acc.id}
-                  className={`group min-h-[48px] py-3 px-2 -mx-2 rounded-[8px] flex flex-wrap items-center justify-between gap-3 hover:bg-[var(--hover-bg)] ${
+                  className={`group py-3 px-2 -mx-2 rounded-[8px] hover:bg-[var(--hover-bg)] ${
                     isArchived ? "opacity-55" : ""
                   }`}
                 >
-                  <Link
-                    href={`/transactions?account=${acc.id}`}
-                    className="min-w-0 flex-1 no-underline"
-                  >
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="text-sm font-medium text-[var(--text)] truncate">
-                        {acc.name}
-                      </span>
-                      {!acc.isBalanceInitialized && <Badge tone="delta">Uninitialised</Badge>}
-                      {acc.isNegativeAsset && (
-                        <Badge tone="debit">
-                          <AlertTriangle className="h-3 w-3" />
-                          Negative
-                        </Badge>
-                      )}
-                      {isArchived && <Badge tone="neutral">Archived</Badge>}
-                    </div>
-                    <span className="text-xs text-[var(--muted)] block mt-0.5 truncate">
-                      {meta}
-                    </span>
-                  </Link>
+                  <InlineEditScope defaultOpen={editing?.id === acc.id}>
+                    <div className="min-h-[40px] flex flex-wrap items-center justify-between gap-3">
+                      <Link
+                        href={`/transactions?account=${acc.id}`}
+                        className="min-w-0 flex-1 no-underline"
+                      >
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-sm font-medium text-[var(--text)] truncate">
+                            {acc.name}
+                          </span>
+                          {!acc.isBalanceInitialized && <Badge tone="delta">Uninitialised</Badge>}
+                          {acc.isNegativeAsset && (
+                            <Badge tone="debit">
+                              <AlertTriangle className="h-3 w-3" />
+                              Negative
+                            </Badge>
+                          )}
+                          {isArchived && <Badge tone="neutral">Archived</Badge>}
+                        </div>
+                        <span className="text-xs text-[var(--muted)] block mt-0.5 truncate">
+                          {meta}
+                        </span>
+                      </Link>
 
-                  <div className="flex w-full sm:w-auto items-center justify-between sm:justify-end gap-4 shrink-0">
-                    <Money
-                      value={acc.presentBalance}
-                      tone={acc.isNegativeAsset ? "debit" : "neutral"}
-                      odometer
-                      className="text-sm font-medium"
-                    />
-                    <div className="flex items-center gap-1 text-xs">
-                      <Link
-                        href={`/accounts/${acc.id}`}
-                        className="px-2 py-1 rounded-[6px] text-[var(--text-secondary)] hover:text-[var(--text)] hover:bg-[var(--surface-elevated)] no-underline"
-                      >
-                        Details
-                      </Link>
-                      <Link
-                        href={`/accounts?edit=${acc.id}#account-form`}
-                        aria-label={`Edit ${acc.name}`}
-                        className="p-1.5 rounded-[6px] text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-elevated)]"
-                      >
-                        <Edit3 className="h-3.5 w-3.5" />
-                      </Link>
-                      <form action={archiveAccount}>
-                        <input type="hidden" name="id" value={acc.id} />
-                        <input type="hidden" name="restore" value={isArchived ? "1" : "0"} />
-                        {isArchived ? (
-                          <button
-                            type="submit"
-                            aria-label={`Restore ${acc.name}`}
-                            className="p-1.5 rounded-[6px] text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-elevated)] bg-transparent border-0"
+                      <div className="flex w-full sm:w-auto items-center justify-between sm:justify-end gap-4 shrink-0">
+                        <Money
+                          value={acc.presentBalance}
+                          tone={acc.isNegativeAsset ? "debit" : "neutral"}
+                          odometer
+                          className="text-sm font-medium"
+                        />
+                        <div className="flex items-center gap-1 text-xs">
+                          <Link
+                            href={`/accounts/${acc.id}`}
+                            className="px-2 py-1 rounded-[6px] text-[var(--text-secondary)] hover:text-[var(--text)] hover:bg-[var(--surface-elevated)] no-underline"
                           >
-                            <ArchiveRestore className="h-3.5 w-3.5" />
-                          </button>
-                        ) : (
-                          <HoldToConfirmButton
-                            variant="ghost"
-                            size="icon"
-                            ariaLabel={`Hold to archive ${acc.name}`}
-                            title={`Hold to archive ${acc.name}`}
-                            className="h-7 w-7 rounded-[6px]"
-                          >
-                            <Archive className="h-3.5 w-3.5" />
-                          </HoldToConfirmButton>
-                        )}
-                      </form>
+                            Details
+                          </Link>
+                          <InlineEditTrigger
+                            ariaLabel={`Edit ${acc.name}`}
+                            className="rounded-[6px]"
+                          />
+                          <form action={archiveAccount}>
+                            <input type="hidden" name="id" value={acc.id} />
+                            <input type="hidden" name="restore" value={isArchived ? "1" : "0"} />
+                            {isArchived ? (
+                              <button
+                                type="submit"
+                                aria-label={`Restore ${acc.name}`}
+                                className="p-1.5 rounded-[6px] text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-elevated)] bg-transparent border-0"
+                              >
+                                <ArchiveRestore className="h-3.5 w-3.5" />
+                              </button>
+                            ) : (
+                              <HoldToConfirmButton
+                                variant="ghost"
+                                size="icon"
+                                ariaLabel={`Hold to archive ${acc.name}`}
+                                title={`Hold to archive ${acc.name}`}
+                                className="h-7 w-7 rounded-[6px]"
+                              >
+                                <Archive className="h-3.5 w-3.5" />
+                              </HoldToConfirmButton>
+                            )}
+                          </form>
+                        </div>
+                      </div>
                     </div>
-                  </div>
+
+                    <InlineEditContent>
+                      <form
+                        action={saveAccount}
+                        className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end"
+                      >
+                        <IdempotencyInput />
+                        <input type="hidden" name="id" value={acc.id} />
+                        <label className="field">
+                          Account name
+                          <input
+                            name="name"
+                            required
+                            maxLength={100}
+                            defaultValue={acc.name}
+                          />
+                        </label>
+                        <label className="field">
+                          Type
+                          <select name="type" defaultValue={acc.type}>
+                            {Object.entries(REGULAR_ACCOUNT_TYPE_LABELS).map(([value, label]) => (
+                              <option key={value} value={value}>
+                                {label}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <label className="field">
+                          Institution (optional)
+                          <input
+                            name="institutionName"
+                            maxLength={100}
+                            defaultValue={acc.institutionName ?? ""}
+                            placeholder="e.g. HDFC Bank"
+                          />
+                        </label>
+                        <label className="field">
+                          Last 4 digits (optional)
+                          <input
+                            name="lastFourDigits"
+                            maxLength={4}
+                            pattern="[0-9]{4}"
+                            inputMode="numeric"
+                            defaultValue={acc.lastFourDigits ?? ""}
+                            placeholder="4821"
+                          />
+                        </label>
+                        <label className="inline-flex items-center gap-2 text-[13px] text-[var(--text-secondary)] cursor-pointer pb-2 sm:col-span-2">
+                          <input
+                            type="checkbox"
+                            name="isLiquid"
+                            defaultChecked={acc.isLiquid}
+                          />
+                          Include in cash balance
+                        </label>
+                        <div className="flex items-center gap-2 sm:col-span-2 sm:justify-end">
+                          <InlineEditCancelButton />
+                          <Button type="submit" size="sm">
+                            Save changes
+                          </Button>
+                        </div>
+                      </form>
+                    </InlineEditContent>
+                  </InlineEditScope>
                 </li>
               )
             })}
