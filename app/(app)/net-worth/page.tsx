@@ -13,6 +13,7 @@ import { NetWorthHistoryLineChart } from "@/components/charts/wealth-charts"
 import { IdempotencyInput } from "@/components/idempotency-input"
 import { MonthlyValuationModal } from "@/components/monthly-valuation-modal"
 import { StatusBanner } from "@/components/status-banner"
+import { HoldToConfirmButton } from "@/components/ui/hold-to-confirm-button"
 import { Money } from "@/components/ui/money"
 import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, PageHeader } from "@/components/ui/primitives"
 import { ChartCardSkeleton, ListCardSkeleton, MetricGridSkeleton } from "@/components/ui/skeletons"
@@ -433,19 +434,17 @@ async function LiabilitiesSection({
                     <form action={archiveLiabilityAction} className="ml-auto">
                       <input type="hidden" name="liabilityId" value={l.id} />
                       <input type="hidden" name="restore" value={l.status === "ARCHIVED" ? "1" : "0"} />
-                      <Button type="submit" size="sm" variant="ghost">
-                        {l.status === "ARCHIVED" ? (
-                          <>
-                            <ArchiveRestore className="h-3.5 w-3.5" />
-                            Restore
-                          </>
-                        ) : (
-                          <>
-                            <Archive className="h-3.5 w-3.5" />
-                            Archive
-                          </>
-                        )}
-                      </Button>
+                      {l.status === "ARCHIVED" ? (
+                        <Button type="submit" size="sm" variant="ghost">
+                          <ArchiveRestore className="h-3.5 w-3.5" />
+                          Restore
+                        </Button>
+                      ) : (
+                        <HoldToConfirmButton variant="ghost" size="sm" holdingLabel="Holding…">
+                          <Archive className="h-3.5 w-3.5" />
+                          Archive
+                        </HoldToConfirmButton>
+                      )}
                     </form>
                   </div>
                 </div>

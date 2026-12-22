@@ -5,6 +5,7 @@ import { AlertTriangle, CalendarClock, CheckCircle2, Edit3, PauseCircle, PlayCir
 import { manageRecurring, saveRecurring } from "@/app/actions"
 import { IdempotencyInput } from "@/components/idempotency-input"
 import { StatusBanner } from "@/components/status-banner"
+import { HoldToConfirmButton } from "@/components/ui/hold-to-confirm-button"
 import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, PageHeader } from "@/components/ui/primitives"
 import { FormCardSkeleton, ListCardSkeleton } from "@/components/ui/skeletons"
 import { db } from "@/lib/db"
@@ -484,9 +485,14 @@ async function RecurringContent({
                             <p className="text-xs text-[var(--muted)] m-0">
                               Ends this schedule permanently. Past paid entries stay intact.
                             </p>
-                            <Button type="submit" variant="destructive" size="sm" className="w-full">
-                              Confirm Permanent Cancellation
-                            </Button>
+                            <HoldToConfirmButton
+                              variant="destructive"
+                              size="sm"
+                              holdingLabel="Keep holding…"
+                              className="w-full"
+                            >
+                              Hold to cancel permanently
+                            </HoldToConfirmButton>
                           </form>
                         </details>
                       </div>

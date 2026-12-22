@@ -5,6 +5,7 @@ import { AlertTriangle, Archive, ArchiveRestore, Edit3, Plus, RefreshCw } from "
 import { archiveAccount, rebuildAccountBalancesAction, saveAccount } from "@/app/actions"
 import { IdempotencyInput } from "@/components/idempotency-input"
 import { StatusBanner } from "@/components/status-banner"
+import { HoldToConfirmButton } from "@/components/ui/hold-to-confirm-button"
 import { Money } from "@/components/ui/money"
 import {
   Badge,
@@ -193,17 +194,25 @@ async function AccountsContent({
                       <form action={archiveAccount}>
                         <input type="hidden" name="id" value={acc.id} />
                         <input type="hidden" name="restore" value={isArchived ? "1" : "0"} />
-                        <button
-                          type="submit"
-                          aria-label={isArchived ? `Restore ${acc.name}` : `Archive ${acc.name}`}
-                          className="p-1.5 rounded-[6px] text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-elevated)] bg-transparent border-0"
-                        >
-                          {isArchived ? (
+                        {isArchived ? (
+                          <button
+                            type="submit"
+                            aria-label={`Restore ${acc.name}`}
+                            className="p-1.5 rounded-[6px] text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-elevated)] bg-transparent border-0"
+                          >
                             <ArchiveRestore className="h-3.5 w-3.5" />
-                          ) : (
+                          </button>
+                        ) : (
+                          <HoldToConfirmButton
+                            variant="ghost"
+                            size="icon"
+                            ariaLabel={`Hold to archive ${acc.name}`}
+                            title={`Hold to archive ${acc.name}`}
+                            className="h-7 w-7 rounded-[6px]"
+                          >
                             <Archive className="h-3.5 w-3.5" />
-                          )}
-                        </button>
+                          </HoldToConfirmButton>
+                        )}
                       </form>
                     </div>
                   </div>

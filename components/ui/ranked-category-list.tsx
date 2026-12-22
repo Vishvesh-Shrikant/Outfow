@@ -106,28 +106,38 @@ export function RankedCategoryList({
               </div>
             </div>
 
-            {isOpen && item.subcategories && (
-              <ul className="divide-y divide-[var(--border)]/60 pl-4 pb-2 text-xs">
-                {item.subcategories.map(sub => (
-                  <li
-                    key={sub.id}
-                    className="py-2 flex items-center justify-between gap-3"
-                  >
-                    <Link
-                      href={`/transactions?category=${item.id}&subcategory=${sub.id}`}
-                      className="text-[var(--text-secondary)] hover:text-[var(--text)] no-underline truncate"
-                    >
-                      {sub.name}
-                    </Link>
-                    <div className="flex items-center gap-3 shrink-0">
-                      <Money value={sub.amount} className="text-xs" />
-                      <span className="w-10 text-right text-[var(--muted)] tabular-nums">
-                        {Number(sub.percentage).toFixed(0)}%
-                      </span>
-                    </div>
-                  </li>
-                ))}
-              </ul>
+            {hasSubs && item.subcategories && (
+              <div
+                aria-hidden={!isOpen}
+                className={`grid transition-[grid-template-rows,opacity] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                  isOpen ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"
+                }`}
+              >
+                <div className="overflow-hidden">
+                  <ul className="divide-y divide-[var(--border)]/60 pl-4 pb-2 text-xs">
+                    {item.subcategories.map(sub => (
+                      <li
+                        key={sub.id}
+                        className="py-2 flex items-center justify-between gap-3"
+                      >
+                        <Link
+                          href={`/transactions?category=${item.id}&subcategory=${sub.id}`}
+                          tabIndex={isOpen ? 0 : -1}
+                          className="text-[var(--text-secondary)] hover:text-[var(--text)] no-underline truncate"
+                        >
+                          {sub.name}
+                        </Link>
+                        <div className="flex items-center gap-3 shrink-0">
+                          <Money value={sub.amount} className="text-xs" />
+                          <span className="w-10 text-right text-[var(--muted)] tabular-nums">
+                            {Number(sub.percentage).toFixed(0)}%
+                          </span>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
             )}
           </li>
         )

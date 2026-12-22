@@ -19,6 +19,7 @@ export function CustomSelect({
   placeholder = "Select…",
   required = false,
   disabled = false,
+  error = false,
   className,
 }: {
   name?: string
@@ -29,6 +30,7 @@ export function CustomSelect({
   placeholder?: string
   required?: boolean
   disabled?: boolean
+  error?: boolean
   className?: string
 }) {
   const isControlled = value !== undefined
@@ -74,26 +76,18 @@ export function CustomSelect({
 
   return (
     <div ref={containerRef} className={cn("relative w-full", className)}>
-      {name && (
-        <input
-          type="text"
-          name={name}
-          value={currentValue}
-          required={required}
-          readOnly
-          tabIndex={-1}
-          aria-hidden="true"
-          className="sr-only"
-        />
-      )}
+      {name && <input type="hidden" name={name} value={currentValue} />}
       <button
         type="button"
         disabled={disabled}
         aria-haspopup="listbox"
         aria-expanded={open}
+        aria-required={required || undefined}
+        aria-invalid={error || undefined}
         onClick={() => setOpen(o => !o)}
         className={cn(
-          "flex h-10 w-full items-center justify-between gap-2 rounded-[8px] border border-[var(--border)] bg-[var(--input-bg)] px-3 text-sm text-left transition-colors hover:border-[var(--muted)]/40",
+          "flex h-10 w-full items-center justify-between gap-2 rounded-[8px] border bg-[var(--input-bg)] px-3 text-sm text-left transition-colors hover:border-[var(--muted)]/40",
+          error ? "border-[var(--debit)]" : "border-[var(--border)]",
           selected ? "text-[var(--text)]" : "text-[var(--muted)]"
         )}
       >
