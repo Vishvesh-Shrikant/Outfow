@@ -454,7 +454,7 @@ export default async function InvestmentDetailPage({
             <form action={transitionInvestmentAction}>
               <input type="hidden" name="investmentId" value={inv.id} />
               <input type="hidden" name="action" value="ARCHIVE" />
-              <HoldToConfirmButton variant="ghost" size="sm" holdingLabel="Holding…">
+              <HoldToConfirmButton variant="ghost" size="sm" holdingLabel="Holding…" confirmedLabel="Archived">
                 Hold to archive
               </HoldToConfirmButton>
             </form>

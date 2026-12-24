@@ -48,6 +48,12 @@ export interface CategoryAnalyticsPayload {
 
 const analyticsCache = new Map<string, CategoryAnalyticsPayload>()
 
+if (typeof window !== "undefined") {
+  window.addEventListener("outflow:ledger-invalidate", () => {
+    analyticsCache.clear()
+  })
+}
+
 function ComparisonDelta({ metric }: { metric: ComparisonMetric }) {
   if (metric.note === "zero_baseline") {
     return <span className="text-[var(--muted)]">—</span>

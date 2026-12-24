@@ -1408,6 +1408,238 @@ export async function recomputeNetWorthSnapshotAction(formData: FormData) {
   redirect("/net-worth?saved=net-worth-refreshed")
 }
 
+// ---------------- Optimistic Client Actions (JSON result, no forced redirect) ----------------
+
+export type OptimisticActionResult =
+  | { ok: true; savedKey: string; message: string }
+  | { ok: false; error: string }
+
+function readableActionError(err: unknown): string {
+  const mapped = mapActionError(err)
+  if (mapped === "conflict") return "This record changed elsewhere. Refresh and try again."
+  if (mapped === "duplicate") return "Already saved."
+  try {
+    return decodeURIComponent(mapped)
+  } catch {
+    return mapped
+  }
+}
+
+export async function saveTransactionOptimisticAction(
+  formData: FormData
+): Promise<OptimisticActionResult> {
+  const ctx = await requireAuthenticatedContext()
+  const raw = Object.fromEntries(formData)
+  let savedKey = "debit"
+  let message = "Debit recorded."
+  try {
+    const parsed = z
+      .object({
+        id: z.string().trim().optional(),
+        version: z.coerce.number().int().positive().optional(),
+        type: z.enum(["DEBIT", "CREDIT"]),
+        amount: amountSchema,
+        accountId: nonEmptyId,
+        subcategoryId: nonEmptyId,
+        date: isoDateSchema,
+        description: z.string().trim().max(500).optional(),
+        fundName: z.string().trim().max(150).optional(),
+        investmentId: z.string().trim().optional(),
+        actualInvestedAmount: z.string().trim().optional(),
+        idempotencyKey: z.string().trim().max(128).optional(),
+      })
+      .parse(raw)
+
+    const isRefund = parsed.type === "CREDIT" && formData.get("isRefund") === "on"
+    const cleanInvested =
+      parsed.actualInvestedAmount && parsed.actualInvestedAmount.trim() !== ""
+        ? amountSchema.parse(parsed.actualInvestedAmount)
+        : null
+
+    if (parsed.id) {
+      savedKey = "transaction-updated"
+      message = "Transaction updated."
+      await updateTransactionRecord({
+        userId: ctx.userId,
+        timezone: ctx.timezone,
+        id: parsed.id,
+        expectedVersion: parsed.version ?? 1,
+        type: parsed.type,
+        amount: parsed.amount,
+        accountId: parsed.accountId,
+        subcategoryId: parsed.subcategoryId,
+        dateStr: parsed.date,
+        description: parsed.description || null,
+        fundName: parsed.fundName || null,
+        investmentId: parsed.investmentId !== undefined ? parsed.investmentId || null : undefined,
+        classification: isRefund ? "EXPENSE_REFUND" : null,
+        idempotencyKey: parsed.idempotencyKey || null,
+      })
+    } else {
+      savedKey = parsed.type === "CREDIT" ? "credit" : "debit"
+      message = parsed.type === "CREDIT" ? "Credit recorded." : "Debit recorded."
+      await createManualTransaction({
+        userId: ctx.userId,
+        timezone: ctx.timezone,
+        type: parsed.type,
+        amount: parsed.amount,
+        accountId: parsed.accountId,
+        subcategoryId: parsed.subcategoryId,
+        dateStr: parsed.date,
+        description: parsed.description || null,
+        fundName: parsed.fundName || null,
+        investmentId: parsed.investmentId || null,
+        actualInvestedAmount: cleanInvested,
+        classification: isRefund ? "EXPENSE_REFUND" : null,
+        idempotencyKey: parsed.idempotencyKey || null,
+      })
+    }
+  } catch (err) {
+    return { ok: false, error: readableActionError(err) }
+  }
+
+  revalidatePath("/transactions")
+  revalidatePath("/accounts")
+  revalidatePath("/credit-cards")
+  revalidatePath("/investments")
+  revalidatePath("/analytics")
+  revalidatePath("/")
+  return { ok: true, savedKey, message }
+}
+
+export async function voidTransactionOptimisticAction(
+  formData: FormData
+): Promise<OptimisticActionResult> {
+  const ctx = await requireAuthenticatedContext()
+  const raw = Object.fromEntries(formData)
+  try {
+    const parsed = z
+      .object({
+        id: nonEmptyId,
+        version: z.coerce.number().int().positive().optional(),
+        reason: z.string().trim().min(1, "Enter a reason for voiding").max(300),
+        idempotencyKey: z.string().trim().max(128).optional(),
+      })
+      .parse(raw)
+
+    const reopenOccurrence = formData.get("reopenOccurrence") !== "0"
+    const reopenClosedInvestment = formData.get("reopenClosedInvestment") === "on"
+    await voidTransactionRecord({
+      userId: ctx.userId,
+      timezone: ctx.timezone,
+      id: parsed.id,
+      expectedVersion: parsed.version,
+      reason: parsed.reason,
+      reopenOccurrence,
+      reopenClosedInvestment,
+      idempotencyKey: parsed.idempotencyKey || null,
+    })
+  } catch (err) {
+    return { ok: false, error: readableActionError(err) }
+  }
+
+  revalidatePath("/transactions")
+  revalidatePath("/accounts")
+  revalidatePath("/credit-cards")
+  revalidatePath("/recurring")
+  revalidatePath("/investments")
+  revalidatePath("/net-worth")
+  revalidatePath("/")
+  return { ok: true, savedKey: "transaction-voided", message: "Transaction voided." }
+}
+
+export async function saveTransferOptimisticAction(
+  formData: FormData
+): Promise<OptimisticActionResult> {
+  const ctx = await requireAuthenticatedContext()
+  const raw = Object.fromEntries(formData)
+  let savedKey = "transfer-created"
+  let message = "Transfer recorded."
+  try {
+    const parsed = z
+      .object({
+        id: z.string().trim().optional(),
+        version: z.coerce.number().int().positive().optional(),
+        sourceAccountId: nonEmptyId,
+        destinationAccountId: nonEmptyId,
+        amount: amountSchema,
+        date: isoDateSchema,
+        description: z.string().trim().max(500).optional(),
+        idempotencyKey: z.string().trim().max(128).optional(),
+      })
+      .parse(raw)
+
+    if (parsed.id) {
+      savedKey = "transfer-updated"
+      message = "Transfer updated."
+      await updateTransfer({
+        userId: ctx.userId,
+        timezone: ctx.timezone,
+        id: parsed.id,
+        expectedVersion: parsed.version ?? 1,
+        sourceAccountId: parsed.sourceAccountId,
+        destinationAccountId: parsed.destinationAccountId,
+        amount: parsed.amount,
+        dateStr: parsed.date,
+        description: parsed.description || null,
+        idempotencyKey: parsed.idempotencyKey || null,
+      })
+    } else {
+      await createTransfer({
+        userId: ctx.userId,
+        timezone: ctx.timezone,
+        sourceAccountId: parsed.sourceAccountId,
+        destinationAccountId: parsed.destinationAccountId,
+        amount: parsed.amount,
+        dateStr: parsed.date,
+        description: parsed.description || null,
+        idempotencyKey: parsed.idempotencyKey || null,
+      })
+    }
+  } catch (err) {
+    return { ok: false, error: readableActionError(err) }
+  }
+
+  revalidatePath("/transactions")
+  revalidatePath("/accounts")
+  revalidatePath("/credit-cards")
+  revalidatePath("/")
+  return { ok: true, savedKey, message }
+}
+
+export async function voidTransferOptimisticAction(
+  formData: FormData
+): Promise<OptimisticActionResult> {
+  const ctx = await requireAuthenticatedContext()
+  const raw = Object.fromEntries(formData)
+  try {
+    const parsed = z
+      .object({
+        id: nonEmptyId,
+        version: z.coerce.number().int().positive().optional(),
+        reason: z.string().trim().min(1, "Enter a reason for voiding").max(300),
+        idempotencyKey: z.string().trim().max(128).optional(),
+      })
+      .parse(raw)
+
+    await voidTransfer({
+      userId: ctx.userId,
+      id: parsed.id,
+      expectedVersion: parsed.version,
+      reason: parsed.reason,
+      idempotencyKey: parsed.idempotencyKey || null,
+    })
+  } catch (err) {
+    return { ok: false, error: readableActionError(err) }
+  }
+
+  revalidatePath("/transactions")
+  revalidatePath("/accounts")
+  revalidatePath("/credit-cards")
+  revalidatePath("/")
+  return { ok: true, savedKey: "transfer-voided", message: "Transfer voided." }
+}
+
 export async function submitMonthlyValuationBatchAction(input: {
   reportingMonthKey: string
   investmentUpdates: Array<{

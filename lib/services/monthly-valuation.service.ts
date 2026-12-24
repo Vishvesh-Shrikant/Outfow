@@ -319,19 +319,68 @@ export async function submitMonthlyValuationBatch(params: {
       let updatedCount = 0
       let earliestAffectedDate = targetDateStr
 
-      for (const item of params.investmentUpdates) {
+      const activeInvUpdates = params.investmentUpdates.filter(
+        item => item.marketValue?.trim() || item.confirmUnchanged
+      )
+      const activeLiabUpdates = params.liabilityUpdates.filter(
+        item => item.outstandingAmount?.trim() || item.confirmUnchanged
+      )
+
+      const invIds = activeInvUpdates.map(i => i.investmentId)
+      const liabIds = activeLiabUpdates.map(l => l.liabilityId)
+
+      // Batch-fetch all referenced investments, liabilities, latest valuations, and active reminders
+      const [invRows, latestInvVals, activeInvRems, liabRows, latestLiabVals] = await Promise.all([
+        invIds.length > 0
+          ? tx.investment.findMany({ where: { userId: params.userId, id: { in: invIds } } })
+          : Promise.resolve([]),
+        invIds.length > 0
+          ? tx.investmentValuation.findMany({
+              where: { userId: params.userId, investmentId: { in: invIds } },
+              orderBy: { valuationDate: "desc" },
+              distinct: ["investmentId"],
+            })
+          : Promise.resolve([]),
+        invIds.length > 0
+          ? tx.investmentValuationReminder.findMany({
+              where: {
+                userId: params.userId,
+                investmentId: { in: invIds },
+                status: { in: ["PENDING", "ALLOTMENT_PENDING", "POSTPONED"] },
+              },
+            })
+          : Promise.resolve([]),
+        liabIds.length > 0
+          ? tx.liability.findMany({ where: { userId: params.userId, id: { in: liabIds } } })
+          : Promise.resolve([]),
+        liabIds.length > 0
+          ? tx.liabilityValuation.findMany({
+              where: { userId: params.userId, liabilityId: { in: liabIds } },
+              orderBy: { valuationDate: "desc" },
+              distinct: ["liabilityId"],
+            })
+          : Promise.resolve([]),
+      ])
+
+      const invMap = new Map(invRows.map(r => [r.id, r]))
+      const latestInvValMap = new Map(latestInvVals.map(v => [v.investmentId, v]))
+      const remsByInv = new Map<string, typeof activeInvRems>()
+      for (const rem of activeInvRems) {
+        const list = remsByInv.get(rem.investmentId) ?? []
+        list.push(rem)
+        remsByInv.set(rem.investmentId, list)
+      }
+      const liabMap = new Map(liabRows.map(r => [r.id, r]))
+      const latestLiabValMap = new Map(latestLiabVals.map(v => [v.liabilityId, v]))
+
+      const completedRemIds: string[] = []
+
+      for (const item of activeInvUpdates) {
         const rawVal = item.marketValue?.trim()
-        if (!rawVal && !item.confirmUnchanged) continue
+        const inv = invMap.get(item.investmentId)
+        if (!inv) throw new Error("Investment not found.")
 
-        const inv = await tx.investment.findUniqueOrThrow({
-          where: { userId_id: { userId: params.userId, id: item.investmentId } },
-        })
-
-        const latest = await tx.investmentValuation.findFirst({
-          where: { userId: params.userId, investmentId: inv.id },
-          orderBy: { valuationDate: "desc" },
-        })
-
+        const latest = latestInvValMap.get(inv.id) ?? null
         const mv = rawVal
           ? new Prisma.Decimal(rawVal)
           : (latest?.marketValue ?? new Prisma.Decimal(0))
@@ -363,47 +412,38 @@ export async function submitMonthlyValuationBatch(params: {
           },
         })
 
-        // Resolve contribution-driven reminders whose covered contribution date <= valuationDateStr
-        const activeRems = await tx.investmentValuationReminder.findMany({
-          where: {
-            userId: params.userId,
-            investmentId: inv.id,
-            status: { in: ["PENDING", "ALLOTMENT_PENDING", "POSTPONED"] },
-          },
-        })
-        for (const rem of activeRems) {
+        for (const rem of remsByInv.get(inv.id) ?? []) {
           const coveredDate = rem.lastContributionDate ? fromDbDate(rem.lastContributionDate) : null
           if (!coveredDate || item.valuationDateStr >= coveredDate) {
-            await tx.investmentValuationReminder.update({
-              where: { id: rem.id },
-              data: { status: "COMPLETED", completedAt: new Date() },
-            })
-            await tx.notificationJob.updateMany({
-              where: {
-                userId: params.userId,
-                investmentValuationReminderId: rem.id,
-                status: { in: ["PENDING", "RETRY_PENDING"] },
-              },
-              data: { status: "CANCELLED" },
-            })
+            completedRemIds.push(rem.id)
           }
         }
         updatedCount++
       }
 
-      for (const item of params.liabilityUpdates) {
+      if (completedRemIds.length > 0) {
+        await Promise.all([
+          tx.investmentValuationReminder.updateMany({
+            where: { id: { in: completedRemIds }, userId: params.userId },
+            data: { status: "COMPLETED", completedAt: new Date() },
+          }),
+          tx.notificationJob.updateMany({
+            where: {
+              userId: params.userId,
+              investmentValuationReminderId: { in: completedRemIds },
+              status: { in: ["PENDING", "RETRY_PENDING"] },
+            },
+            data: { status: "CANCELLED" },
+          }),
+        ])
+      }
+
+      for (const item of activeLiabUpdates) {
         const rawVal = item.outstandingAmount?.trim()
-        if (!rawVal && !item.confirmUnchanged) continue
+        const liab = liabMap.get(item.liabilityId)
+        if (!liab) throw new Error("Liability not found.")
 
-        const liab = await tx.liability.findUniqueOrThrow({
-          where: { userId_id: { userId: params.userId, id: item.liabilityId } },
-        })
-
-        const latest = await tx.liabilityValuation.findFirst({
-          where: { userId: params.userId, liabilityId: liab.id },
-          orderBy: { valuationDate: "desc" },
-        })
-
+        const latest = latestLiabValMap.get(liab.id) ?? null
         const amt = rawVal
           ? new Prisma.Decimal(rawVal)
           : (latest?.outstandingAmount ?? new Prisma.Decimal(0))

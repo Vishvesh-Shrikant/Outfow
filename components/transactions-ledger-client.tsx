@@ -1,10 +1,15 @@
 "use client"
 
 import Link from "next/link"
+import { useRouter } from "next/navigation"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { ArrowLeftRight, Filter, MoreHorizontal, Search } from "lucide-react"
-import { voidTransaction, voidTransferAction } from "@/app/actions"
+import {
+  voidTransactionOptimisticAction,
+  voidTransferOptimisticAction,
+} from "@/app/actions"
 import { IdempotencyInput } from "@/components/idempotency-input"
+import { emitToast } from "@/components/status-banner"
 import { CustomSelect } from "@/components/ui/custom-select"
 import { HoldToConfirmButton } from "@/components/ui/hold-to-confirm-button"
 import { Money } from "@/components/ui/money"
@@ -43,6 +48,7 @@ export interface LedgerRowDto {
   subcategory: { id: string; name: string }
   transferId: string | null
   transferPeerAccountName: string | null
+  _optimistic?: boolean
 }
 
 const EMPTY_FILTERS: LedgerFilterState = {
@@ -89,9 +95,11 @@ function formatDateGroupHeader(isoDate: string, todayStr: string, yesterdayStr: 
 function RowActionsMenu({
   row,
   preservedFilterQuery,
+  onOptimisticVoid,
 }: {
   row: LedgerRowDto
   preservedFilterQuery: Record<string, string>
+  onOptimisticVoid: (row: LedgerRowDto, formData: FormData, isTransfer: boolean) => void
 }) {
   const [open, setOpen] = useState(false)
   const [voiding, setVoiding] = useState(false)
@@ -188,7 +196,13 @@ function RowActionsMenu({
             </div>
           ) : (
             <form
-              action={isTransfer ? voidTransferAction : voidTransaction}
+              onSubmit={e => {
+                e.preventDefault()
+                const fd = new FormData(e.currentTarget)
+                setOpen(false)
+                setVoiding(false)
+                onOptimisticVoid(row, fd, isTransfer)
+              }}
               className="p-2 space-y-2.5"
             >
               <IdempotencyInput />
@@ -220,6 +234,7 @@ function RowActionsMenu({
                   variant="destructive"
                   size="sm"
                   holdingLabel="Holding…"
+                  confirmedLabel="Voided"
                   className="flex-1 w-full"
                 >
                   Hold to void
@@ -288,9 +303,13 @@ export function TransactionsLedgerClient({
   const [error, setError] = useState<string | null>(null)
 
   const activeFilterCount = countActiveFilters(activeFilters)
+  const router = useRouter()
   const abortRef = useRef<AbortController | null>(null)
   const liveSearchTimerRef = useRef<number | null>(null)
   const didMountRef = useRef(false)
+  const rollbackSnapshotRef = useRef<LedgerRowDto[] | null>(null)
+  const activeFiltersRef = useRef(activeFilters)
+  activeFiltersRef.current = activeFilters
 
   const fetchLedger = useCallback(
     async (targetFilters: LedgerFilterState, cursor?: string | null, append = false) => {
@@ -351,6 +370,78 @@ export function TransactionsLedgerClient({
   useEffect(() => {
     fetchLedger(initialFilters, null, false)
   }, [fetchLedger, initialFilters])
+
+  // Optimistic create/edit/revert & cache invalidation listeners
+  useEffect(() => {
+    function onOptimisticUpsert(e: Event) {
+      const detail = (e as CustomEvent<{ row: LedgerRowDto; isEdit: boolean }>).detail
+      if (!detail?.row) return
+      setItems(prev => {
+        rollbackSnapshotRef.current = prev
+        if (detail.isEdit) {
+          return prev.map(item => (item.id === detail.row.id ? detail.row : item))
+        }
+        return [detail.row, ...prev]
+      })
+    }
+
+    function onOptimisticRevert() {
+      if (rollbackSnapshotRef.current) {
+        setItems(rollbackSnapshotRef.current)
+        rollbackSnapshotRef.current = null
+      }
+    }
+
+    function onInvalidate() {
+      rollbackSnapshotRef.current = null
+      ledgerCache.clear()
+      fetchLedger(activeFiltersRef.current, null, false)
+    }
+
+    window.addEventListener("outflow:ledger-optimistic-upsert", onOptimisticUpsert)
+    window.addEventListener("outflow:ledger-optimistic-revert", onOptimisticRevert)
+    window.addEventListener("outflow:ledger-invalidate", onInvalidate)
+    return () => {
+      window.removeEventListener("outflow:ledger-optimistic-upsert", onOptimisticUpsert)
+      window.removeEventListener("outflow:ledger-optimistic-revert", onOptimisticRevert)
+      window.removeEventListener("outflow:ledger-invalidate", onInvalidate)
+    }
+  }, [fetchLedger])
+
+  async function handleOptimisticVoid(row: LedgerRowDto, fd: FormData, isTransfer: boolean) {
+    const snapshot = items
+    setItems(prev => {
+      if (activeFiltersRef.current.includeVoided) {
+        return prev.map(item =>
+          item.id === row.id || (isTransfer && row.transferId && item.transferId === row.transferId)
+            ? { ...item, voidedAt: new Date().toISOString() }
+            : item
+        )
+      }
+      return prev.filter(
+        item =>
+          item.id !== row.id && !(isTransfer && row.transferId && item.transferId === row.transferId)
+      )
+    })
+
+    try {
+      const res = isTransfer
+        ? await voidTransferOptimisticAction(fd)
+        : await voidTransactionOptimisticAction(fd)
+      if (res.ok) {
+        ledgerCache.clear()
+        window.dispatchEvent(new CustomEvent("outflow:ledger-invalidate"))
+        router.refresh()
+        emitToast(res.message, false)
+      } else {
+        setItems(snapshot)
+        emitToast(res.error, true)
+      }
+    } catch (err) {
+      setItems(snapshot)
+      emitToast(err instanceof Error ? err.message : "Could not void entry.", true)
+    }
+  }
 
   // Live search: filter on every character typed with a brief debounce
   useEffect(() => {
@@ -614,7 +705,7 @@ export function TransactionsLedgerClient({
                     <li
                       key={row.id}
                       className={`group min-h-[48px] py-2.5 px-2 -mx-2 rounded-[8px] flex items-center justify-between gap-3 hover:bg-[var(--hover-bg)] ${
-                        isVoided ? "opacity-50" : ""
+                        isVoided ? "opacity-50" : row._optimistic ? "opacity-75" : ""
                       }`}
                     >
                       <div className="min-w-0 flex-1">
@@ -652,7 +743,11 @@ export function TransactionsLedgerClient({
                           }
                           className={`text-sm font-medium ${isVoided ? "line-through" : ""}`}
                         />
-                        <RowActionsMenu row={row} preservedFilterQuery={preservedFilterQuery} />
+                        <RowActionsMenu
+                          row={row}
+                          preservedFilterQuery={preservedFilterQuery}
+                          onOptimisticVoid={handleOptimisticVoid}
+                        />
                       </div>
                     </li>
                   )

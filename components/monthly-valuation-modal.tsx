@@ -9,6 +9,7 @@ import {
   submitMonthlyValuationBatchAction,
 } from "@/app/actions"
 import { Money } from "@/components/ui/money"
+import { emitToast } from "@/components/status-banner"
 import {
   Badge,
   Button,
@@ -183,6 +184,7 @@ export function MonthlyValuationModal({
           idempotencyKey: `batch-${data.reportingMonthKey}-${summary.updatedCount}-${summary.nextTotal.toFixed(2)}`,
         })
         setOpen(false)
+        emitToast("Monthly valuations saved.")
         router.refresh()
       } catch (err) {
         setError(err instanceof Error ? err.message : "Failed to save monthly valuations.")

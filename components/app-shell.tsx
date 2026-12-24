@@ -1,3 +1,4 @@
+import { Suspense } from "react"
 import Link from "next/link"
 import {
   MobileBottomNav,
@@ -7,6 +8,7 @@ import {
   SectionSubNav,
   UserMenu,
 } from "@/components/app-shell-controls"
+import { GlobalToast } from "@/components/status-banner"
 
 const NAV_ITEMS: PrimaryNavItem[] = [
   { href: "/", label: "Dashboard", iconKey: "dashboard" },
@@ -110,6 +112,9 @@ export function AppShell({
       </main>
 
       <MobileBottomNav items={NAV_ITEMS} />
+      <Suspense fallback={null}>
+        <GlobalToast />
+      </Suspense>
     </div>
   )
 }

@@ -318,6 +318,7 @@ async function CategoriesContent({
                                           variant="ghost"
                                           size="sm"
                                           holdingLabel="Hold…"
+                                          confirmedLabel="Archived"
                                           className="h-7 px-2 text-xs"
                                         >
                                           Archive

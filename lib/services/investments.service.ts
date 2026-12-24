@@ -271,22 +271,28 @@ export async function upsertInvestmentValuation(params: {
           status: { in: ["PENDING", "ALLOTMENT_PENDING", "POSTPONED"] },
         },
       })
-      for (const rem of activeReminders) {
-        const coveredDate = rem.lastContributionDate ? fromDbDate(rem.lastContributionDate) : null
-        if (!coveredDate || params.valuationDateStr >= coveredDate) {
-          await tx.investmentValuationReminder.update({
-            where: { id: rem.id },
+      const coveredRemIds = activeReminders
+        .filter(rem => {
+          const coveredDate = rem.lastContributionDate ? fromDbDate(rem.lastContributionDate) : null
+          return !coveredDate || params.valuationDateStr >= coveredDate
+        })
+        .map(rem => rem.id)
+
+      if (coveredRemIds.length > 0) {
+        await Promise.all([
+          tx.investmentValuationReminder.updateMany({
+            where: { id: { in: coveredRemIds }, userId: params.userId },
             data: { status: "COMPLETED", completedAt: new Date() },
-          })
-          await tx.notificationJob.updateMany({
+          }),
+          tx.notificationJob.updateMany({
             where: {
               userId: params.userId,
-              investmentValuationReminderId: rem.id,
+              investmentValuationReminderId: { in: coveredRemIds },
               status: { in: ["PENDING", "RETRY_PENDING"] },
             },
             data: { status: "CANCELLED" },
-          })
-        }
+          }),
+        ])
       }
 
       return {
