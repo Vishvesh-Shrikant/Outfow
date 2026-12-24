@@ -166,24 +166,30 @@ async function loadHybridCells(params: {
     }
   }
 
-  for (const slice of split.partialSlices) {
-    const grouped = await db.transaction.groupBy({
-      by: ["type", "classification", "categoryId", "subcategoryId", "accountId"],
-      where: {
-        userId: params.userId,
-        voidedAt: null,
-        classification: { not: "BALANCE_ADJUSTMENT" },
-        transactionDate: {
-          gte: slice.startUtc,
-          lt: slice.endUtcExclusive,
-        },
-        ...(params.accountId ? { accountId: params.accountId } : {}),
-        ...(params.categoryId ? { categoryId: params.categoryId } : {}),
-      },
-      _sum: { amount: true },
-      _count: { _all: true },
-    })
+  const partialGroups = await Promise.all(
+    split.partialSlices.map(slice =>
+      db.transaction
+        .groupBy({
+          by: ["type", "classification", "categoryId", "subcategoryId", "accountId"],
+          where: {
+            userId: params.userId,
+            voidedAt: null,
+            classification: { not: "BALANCE_ADJUSTMENT" },
+            transactionDate: {
+              gte: slice.startUtc,
+              lt: slice.endUtcExclusive,
+            },
+            ...(params.accountId ? { accountId: params.accountId } : {}),
+            ...(params.categoryId ? { categoryId: params.categoryId } : {}),
+          },
+          _sum: { amount: true },
+          _count: { _all: true },
+        })
+        .then(grouped => ({ slice, grouped }))
+    )
+  )
 
+  for (const { slice, grouped } of partialGroups) {
     for (const g of grouped) {
       if (!g._sum.amount) continue
       cells.push({

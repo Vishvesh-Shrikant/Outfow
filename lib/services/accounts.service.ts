@@ -386,21 +386,28 @@ export async function getAccountDetailData(userId: string, accountId: string, ti
     months.push(shiftMonth(curMonth, -i))
   }
 
-  // Compute end-of-month balances for the last 6 months
-  const trend: Array<{ monthKey: string; balance: number; balanceExact: string }> = []
-  for (const m of months) {
-    const endUtc = localDateTimeToUtc(addDaysStr(monthEndStr(m), 0), "23:59:59", timezone)
-    const res = await db.$transaction(tx =>
-      computeAccountLedgerBalanceTx(tx, userId, accountId, endUtc)
-    )
-    trend.push({
-      monthKey: m,
-      balance: Number(res.balance.toFixed(2)),
-      balanceExact: res.balance.toFixed(2),
-    })
-  }
+  const presentCutoff = new Date(tomorrowStartUtc(timezone).getTime() - 1)
+  const monthCutoffs = months.map(m => ({
+    monthKey: m,
+    endUtc: localDateTimeToUtc(addDaysStr(monthEndStr(m), 0), "23:59:59", timezone),
+  }))
+  const maxCutoff = monthCutoffs.reduce(
+    (max, item) => (item.endUtc > max ? item.endUtc : max),
+    presentCutoff
+  )
 
-  const [recentTransactions, transfers] = await Promise.all([
+  const [ledgerTxns, recentTransactions, transfers] = await Promise.all([
+    db.transaction.findMany({
+      where: {
+        userId,
+        accountId,
+        voidedAt: null,
+        ...(account.openingBalanceDate
+          ? { transactionDate: { gte: account.openingBalanceDate, lte: maxCutoff } }
+          : { transactionDate: { lte: maxCutoff } }),
+      },
+      select: { type: true, amount: true, transactionDate: true },
+    }),
     db.transaction.findMany({
       where: { userId, accountId, voidedAt: null },
       orderBy: [{ transactionDate: "desc" }, { id: "desc" }],
@@ -425,10 +432,34 @@ export async function getAccountDetailData(userId: string, accountId: string, ti
     }),
   ])
 
-  const presentCutoff = new Date(tomorrowStartUtc(timezone).getTime() - 1)
-  const presentRes = await db.$transaction(tx =>
-    computeAccountLedgerBalanceTx(tx, userId, accountId, presentCutoff)
-  )
+  const computeAt = (cutoff: Date) => {
+    let bal = new Prisma.Decimal(account.openingBalance)
+    let credits = new Prisma.Decimal(0)
+    let debits = new Prisma.Decimal(0)
+    for (const t of ledgerTxns) {
+      if (t.transactionDate <= cutoff) {
+        if (t.type === "CREDIT") {
+          credits = credits.plus(t.amount)
+          bal = bal.plus(t.amount)
+        } else {
+          debits = debits.plus(t.amount)
+          bal = bal.minus(t.amount)
+        }
+      }
+    }
+    return { balance: bal, credits, debits }
+  }
+
+  const trend = monthCutoffs.map(({ monthKey, endUtc }) => {
+    const { balance } = computeAt(endUtc)
+    return {
+      monthKey,
+      balance: Number(balance.toFixed(2)),
+      balanceExact: balance.toFixed(2),
+    }
+  })
+
+  const presentRes = computeAt(presentCutoff)
 
   return {
     account,

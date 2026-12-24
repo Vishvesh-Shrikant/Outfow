@@ -311,7 +311,7 @@ export function UserMenu({
               ],
             },
             {
-              duration: 360,
+              duration: 560,
               easing: "cubic-bezier(0.22, 1, 0.36, 1)",
               pseudoElement: "::view-transition-new(root)",
             }
@@ -322,8 +322,8 @@ export function UserMenu({
       const overlay = document.createElement("div")
       overlay.className = "outflow-theme-wipe-fallback"
       document.body.appendChild(overlay)
-      window.setTimeout(apply, 140)
-      window.setTimeout(() => overlay.remove(), 380)
+      window.setTimeout(apply, 220)
+      window.setTimeout(() => overlay.remove(), 580)
     }
   }
 

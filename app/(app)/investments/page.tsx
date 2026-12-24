@@ -402,7 +402,7 @@ async function InvestmentsPortfolioSection({
                         <input type="hidden" name="investmentId" value={inv.id} />
                         <input type="hidden" name="action" value={inv.status === "ACTIVE" ? "ARCHIVE" : "ACTIVATE"} />
                         {inv.status === "ACTIVE" ? (
-                          <HoldToConfirmButton variant="ghost" size="sm" holdingLabel="Holding…">
+                          <HoldToConfirmButton variant="ghost" size="sm" holdingLabel="Holding…" confirmedLabel="Archived">
                             <Archive className="h-3.5 w-3.5" />
                             Archive
                           </HoldToConfirmButton>

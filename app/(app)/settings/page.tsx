@@ -374,6 +374,7 @@ export default async function SettingsPage({
                   size="default"
                   durationMs={1200}
                   holdingLabel="Keep holding…"
+                  confirmedLabel="Deleted"
                   className="w-full sm:w-auto"
                 >
                   <Trash2 className="h-4 w-4" />

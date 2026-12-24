@@ -4,8 +4,12 @@ import { useEffect, useState, useTransition } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { ChevronDown, Plus } from "lucide-react"
-import { saveTransaction, saveTransferAction } from "@/app/actions"
+import {
+  saveTransactionOptimisticAction,
+  saveTransferOptimisticAction,
+} from "@/app/actions"
 import { IdempotencyInput } from "@/components/idempotency-input"
+import { emitToast } from "@/components/status-banner"
 import { CustomSelect, type SelectOption } from "@/components/ui/custom-select"
 import {
   Button,
@@ -227,23 +231,79 @@ export function AddTransactionSheet({
       return
     }
 
-    if (selectedCategory?.requiresFundName && !String(fd.get("fundName") || "").trim()) {
+    const fundNameVal = String(fd.get("fundName") || "").trim()
+    if (selectedCategory?.requiresFundName && !fundNameVal) {
       setMissingField("fundName")
       setFormError("Enter the fund or instrument name.")
       return
     }
 
+    // Build optimistic ledger row so the list updates instantly
+    const acctObj = accounts.find(a => a.id === accountId)
+    const subObj = selectedCategory?.subcategories.find(s => s.id === subcategoryId)
+    const optimisticId = editing?.id ?? `optimistic-${Date.now()}`
+    const optimisticRow = {
+      id: optimisticId,
+      version: editing ? editing.version + 1 : 1,
+      type: wireType as "DEBIT" | "CREDIT",
+      source: (editing?.source ?? "MANUAL") as "MANUAL" | "RECURRING_PAYMENT" | "TRANSFER" | "RECONCILIATION_ADJUSTMENT",
+      classification: isRefund ? "EXPENSE_REFUND" : wireType === "CREDIT" ? "INCOME" : "EXPENSE",
+      amount: Number(rawAmount).toFixed(2),
+      description: String(fd.get("description") || "").trim() || null,
+      fundName: fundNameVal || null,
+      formattedDate: dateVal,
+      voidedAt: null,
+      account: { id: accountId, name: acctObj?.name ?? "Account" },
+      category: {
+        id: selectedCategory?.id ?? "",
+        name: selectedCategory?.name ?? "Category",
+        color: null,
+        excludeFromCashFlow: false,
+      },
+      subcategory: { id: subcategoryId, name: subObj?.name ?? "General" },
+      transferId: null,
+      transferPeerAccountName: null,
+      _optimistic: true,
+    }
+
+    // 1. Move the drawer completely aside first
+    setOpen(false)
+    if (editing || editingTransfer) {
+      router.replace("/transactions", { scroll: false })
+    }
+
+    // 2. Apply optimistic update immediately
+    window.dispatchEvent(
+      new CustomEvent("outflow:ledger-optimistic-upsert", {
+        detail: { row: optimisticRow, isEdit: Boolean(editing) },
+      })
+    )
+
+    // 3. Persist in background; wait at least 260ms so the drawer finishes sliding away before showing toast
     startTransition(async () => {
+      const waitDrawer = new Promise<void>(resolve => window.setTimeout(resolve, 260))
       try {
-        await saveTransaction(fd)
-        setOpen(false)
-      } catch (err) {
-        // Next.js redirect() throws a special digest error; let it propagate normally.
-        if (err && typeof err === "object" && "digest" in err) {
-          setOpen(false)
-          throw err
+        const [res] = await Promise.all([saveTransactionOptimisticAction(fd), waitDrawer])
+        if (res.ok) {
+          window.dispatchEvent(new CustomEvent("outflow:ledger-invalidate"))
+          router.refresh()
+          emitToast(res.message, false)
+        } else {
+          window.dispatchEvent(
+            new CustomEvent("outflow:ledger-optimistic-revert", {
+              detail: { id: optimisticId },
+            })
+          )
+          emitToast(res.error, true)
         }
-        setFormError(err instanceof Error ? err.message : "Could not save transaction.")
+      } catch (err) {
+        await waitDrawer
+        window.dispatchEvent(
+          new CustomEvent("outflow:ledger-optimistic-revert", {
+            detail: { id: optimisticId },
+          })
+        )
+        emitToast(err instanceof Error ? err.message : "Could not save transaction.", true)
       }
     })
   }
@@ -280,16 +340,67 @@ export function AddTransactionSheet({
     fd.set("sourceAccountId", transferFrom)
     fd.set("destinationAccountId", transferTo)
 
+    const srcAcct = accounts.find(a => a.id === transferFrom)
+    const dstAcct = accounts.find(a => a.id === transferTo)
+    const dateVal = String(fd.get("date") || todayStr).trim()
+    const optimisticId = `optimistic-tr-${Date.now()}`
+    const optimisticRow = {
+      id: optimisticId,
+      version: 1,
+      type: "DEBIT" as const,
+      source: "TRANSFER" as const,
+      classification: "INTERNAL_TRANSFER",
+      amount: Number(rawAmount).toFixed(2),
+      description: String(fd.get("description") || "").trim() || "Transfer",
+      fundName: null,
+      formattedDate: dateVal,
+      voidedAt: null,
+      account: { id: transferFrom, name: srcAcct?.name ?? "Account" },
+      category: { id: "", name: "Transfer", color: null, excludeFromCashFlow: true },
+      subcategory: { id: "", name: "Internal transfer" },
+      transferId: editingTransfer?.id ?? optimisticId,
+      transferPeerAccountName: dstAcct?.name ?? null,
+      _optimistic: true,
+    }
+
+    // 1. Move the drawer completely aside first
+    setOpen(false)
+    if (editing || editingTransfer) {
+      router.replace("/transactions", { scroll: false })
+    }
+
+    // 2. Apply optimistic update
+    window.dispatchEvent(
+      new CustomEvent("outflow:ledger-optimistic-upsert", {
+        detail: { row: optimisticRow, isEdit: false },
+      })
+    )
+
+    // 3. Persist and show toast once drawer has slid out
     startTransition(async () => {
+      const waitDrawer = new Promise<void>(resolve => window.setTimeout(resolve, 260))
       try {
-        await saveTransferAction(fd)
-        setOpen(false)
-      } catch (err) {
-        if (err && typeof err === "object" && "digest" in err) {
-          setOpen(false)
-          throw err
+        const [res] = await Promise.all([saveTransferOptimisticAction(fd), waitDrawer])
+        if (res.ok) {
+          window.dispatchEvent(new CustomEvent("outflow:ledger-invalidate"))
+          router.refresh()
+          emitToast(res.message, false)
+        } else {
+          window.dispatchEvent(
+            new CustomEvent("outflow:ledger-optimistic-revert", {
+              detail: { id: optimisticId },
+            })
+          )
+          emitToast(res.error, true)
         }
-        setFormError(err instanceof Error ? err.message : "Could not save transfer.")
+      } catch (err) {
+        await waitDrawer
+        window.dispatchEvent(
+          new CustomEvent("outflow:ledger-optimistic-revert", {
+            detail: { id: optimisticId },
+          })
+        )
+        emitToast(err instanceof Error ? err.message : "Could not save transfer.", true)
       }
     })
   }

@@ -6,6 +6,7 @@ import { cn } from "@/lib/utils"
 interface HoldToConfirmButtonProps {
   children: React.ReactNode
   holdingLabel?: string
+  confirmedLabel?: string
   durationMs?: number
   variant?: "destructive" | "ghost" | "secondary"
   size?: "default" | "sm" | "icon"
@@ -20,11 +21,12 @@ interface HoldToConfirmButtonProps {
 
 /**
  * Requires pressing and holding (mouse, touch, or Enter/Space) for `durationMs`
- * before firing. Prevents accidental taps on archive, void, cancel, and delete actions.
+ * before firing. Plays a completion animation and disables the button once confirmed.
  */
 export function HoldToConfirmButton({
   children,
   holdingLabel,
+  confirmedLabel = "Done",
   durationMs = 850,
   variant = "ghost",
   size = "sm",
@@ -42,8 +44,11 @@ export function HoldToConfirmButton({
   const hintTimerRef = useRef<number | null>(null)
 
   const [holding, setHolding] = useState(false)
+  const [confirmed, setConfirmed] = useState(false)
   const [progress, setProgress] = useState(0)
   const [showHint, setShowHint] = useState(false)
+
+  const isDisabled = disabled || confirmed
 
   function stopHold(wasShortTap: boolean) {
     if (rafRef.current !== null) {
@@ -53,17 +58,19 @@ export function HoldToConfirmButton({
     const hadStarted = startRef.current !== null
     startRef.current = null
     setHolding(false)
-    setProgress(0)
 
-    if (wasShortTap && hadStarted && !completedRef.current) {
-      setShowHint(true)
-      if (hintTimerRef.current) window.clearTimeout(hintTimerRef.current)
-      hintTimerRef.current = window.setTimeout(() => setShowHint(false), 1400)
+    if (!completedRef.current) {
+      setProgress(0)
+      if (wasShortTap && hadStarted) {
+        setShowHint(true)
+        if (hintTimerRef.current) window.clearTimeout(hintTimerRef.current)
+        hintTimerRef.current = window.setTimeout(() => setShowHint(false), 1400)
+      }
     }
-    completedRef.current = false
   }
 
   function triggerConfirm() {
+    if (completedRef.current) return
     completedRef.current = true
     if (rafRef.current !== null) {
       cancelAnimationFrame(rafRef.current)
@@ -71,7 +78,8 @@ export function HoldToConfirmButton({
     }
     startRef.current = null
     setHolding(false)
-    setProgress(0)
+    setProgress(1)
+    setConfirmed(true)
     setShowHint(false)
 
     if (onConfirm) {
@@ -83,7 +91,7 @@ export function HoldToConfirmButton({
   }
 
   function startHold() {
-    if (disabled || startRef.current !== null) return
+    if (isDisabled || startRef.current !== null) return
     completedRef.current = false
     setShowHint(false)
     setHolding(true)
@@ -111,8 +119,9 @@ export function HoldToConfirmButton({
     }
   }, [])
 
-  const variantClasses =
-    variant === "destructive"
+  const variantClasses = confirmed
+    ? "bg-[var(--debit-bg)] text-[var(--debit)] border border-[var(--debit)]/40"
+    : variant === "destructive"
       ? "bg-[var(--debit)] text-white hover:brightness-110"
       : variant === "secondary"
         ? "bg-transparent text-[var(--debit)] border border-[var(--debit)]/40 hover:bg-[var(--debit-bg)]"
@@ -133,10 +142,12 @@ export function HoldToConfirmButton({
       <button
         ref={buttonRef}
         type="button"
-        disabled={disabled}
+        disabled={isDisabled}
         aria-label={ariaLabel}
-        title={title ?? "Press and hold to confirm"}
+        aria-busy={confirmed || undefined}
+        title={confirmed ? "Confirmed" : (title ?? "Press and hold to confirm")}
         onPointerDown={e => {
+          if (isDisabled) return
           if (e.button !== 0 && e.pointerType === "mouse") return
           e.currentTarget.setPointerCapture?.(e.pointerId)
           startHold()
@@ -160,23 +171,36 @@ export function HoldToConfirmButton({
         }}
         onContextMenu={e => e.preventDefault()}
         className={cn(
-          "relative overflow-hidden inline-flex items-center justify-center gap-1.5 rounded-[8px] font-medium whitespace-nowrap select-none touch-none transition-colors disabled:opacity-50 disabled:pointer-events-none cursor-pointer",
+          "relative overflow-hidden inline-flex items-center justify-center gap-1.5 rounded-[8px] font-medium whitespace-nowrap select-none touch-none transition-all disabled:pointer-events-none cursor-pointer",
+          confirmed ? "outflow-delete-confirmed opacity-80" : "disabled:opacity-50",
           variantClasses,
           sizeClasses,
           className
         )}
       >
-        <span
-          aria-hidden="true"
-          className={cn("pointer-events-none absolute inset-y-0 left-0", fillClasses)}
-          style={{ width: `${Math.round(progress * 100)}%` }}
-        />
+        {!confirmed && (
+          <span
+            aria-hidden="true"
+            className={cn("pointer-events-none absolute inset-y-0 left-0", fillClasses)}
+            style={{ width: `${Math.round(progress * 100)}%` }}
+          />
+        )}
         <span className="relative z-10 inline-flex items-center justify-center gap-1.5">
-          {holding && holdingLabel ? holdingLabel : children}
+          {confirmed ? (
+            size === "icon" ? (
+              children
+            ) : (
+              <span>{confirmedLabel}</span>
+            )
+          ) : holding && holdingLabel ? (
+            holdingLabel
+          ) : (
+            children
+          )}
         </span>
       </button>
 
-      {showHint && (
+      {showHint && !confirmed && (
         <span
           role="status"
           className="pointer-events-none absolute bottom-[calc(100%+6px)] right-0 z-50 whitespace-nowrap rounded-[6px] border border-[var(--border)] bg-[var(--surface-elevated)] px-2 py-1 text-[11px] font-medium text-[var(--text)]"

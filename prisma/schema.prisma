@@ -344,6 +344,7 @@ model Session {
   expires      DateTime @db.Timestamptz(3)
 
   @@index([userId])
+  @@index([userId, expires])
 }
 
 model VerificationToken {
@@ -411,6 +412,8 @@ model FinancialAccount {
   // Composite target for ownership-aware foreign keys. Its userId prefix also
   // serves the per-user account list.
   @@unique([userId, id])
+  @@index([userId, archivedAt, name])
+  @@index([userId, type, archivedAt])
 }
 
 model Category {
@@ -436,6 +439,8 @@ model Category {
   // Case-insensitive name uniqueness: SQL index category_user_name_ci.
 
   @@unique([userId, id])
+  @@index([userId, archivedAt, name])
+  @@index([userId, direction])
 }
 
 model Subcategory {
@@ -459,6 +464,7 @@ model Subcategory {
   // Target for (userId, categoryId, subcategoryId) foreign keys. It ensures a
   // referenced subcategory belongs to the referenced category and owner.
   @@unique([userId, categoryId, id])
+  @@index([userId, categoryId, archivedAt, name])
 }
 
 // ---------------------------------------------------------------------------
@@ -508,6 +514,13 @@ model Transaction {
   // queries and user-scoped maintenance.
   @@unique([userId, id])
   @@index([userId, investmentId, transactionDate])
+  @@index([userId, voidedAt, transactionDate, id])
+  @@index([userId, voidedAt, amount, id])
+  @@index([userId, voidedAt, accountId, transactionDate])
+  @@index([userId, voidedAt, categoryId, subcategoryId, transactionDate])
+  @@index([userId, voidedAt, type, transactionDate])
+  @@index([userId, voidedAt, source, transactionDate])
+  @@index([userId, voidedAt, classification, transactionDate])
 }
 
 model RecurringPayment {
@@ -548,6 +561,8 @@ model RecurringPayment {
   // Global generation scan: SQL partial index recurring_active_next (ACTIVE only).
 
   @@unique([userId, id])
+  @@index([userId, status, nextOccurrenceDate])
+  @@index([userId, status, frequency, name])
 }
 
 model PaymentOccurrence {
@@ -584,6 +599,8 @@ model PaymentOccurrence {
   @@unique([userId, id])
   // One occurrence per schedule per due date. Generation is idempotent.
   @@unique([recurringPaymentId, dueDate])
+  @@index([userId, status, dueDate])
+  @@index([userId, recurringPaymentId, dueDate])
 }
 
 // ---------------------------------------------------------------------------
@@ -632,6 +649,7 @@ model MonthlyRecap {
 
   @@unique([userId, id])
   @@unique([userId, monthStart])
+  @@index([userId, viewedAt, monthStart])
 }
 
 // ---------------------------------------------------------------------------
@@ -657,6 +675,7 @@ model PushSubscription {
   notificationJobs NotificationJob[]
 
   @@unique([userId, id])
+  @@index([userId, revokedAt, createdAt])
 }
 
 // One logical notification per event per device. Attempts record each send.
@@ -1050,6 +1069,8 @@ model Investment {
 
   @@unique([userId, id])
   @@index([userId, status])
+  @@index([userId, status, investmentType])
+  @@index([userId, status, name])
 }
 
 model InvestmentTransactionDetail {
@@ -1109,6 +1130,7 @@ model InvestmentValuation {
 
   @@unique([investmentId, valuationDate])
   @@index([userId, valuationDate])
+  @@index([userId, investmentId, valuationDate])
 }
 
 model Liability {
@@ -1130,6 +1152,7 @@ model Liability {
 
   @@unique([userId, id])
   @@index([userId, status])
+  @@index([userId, status, name])
 }
 
 model LiabilityValuation {
@@ -1146,6 +1169,7 @@ model LiabilityValuation {
 
   @@unique([liabilityId, valuationDate])
   @@index([userId, valuationDate])
+  @@index([userId, liabilityId, valuationDate])
 }
 
 model NetWorthSnapshot {

@@ -446,7 +446,7 @@ async function LiabilitiesSection({
                           Restore
                         </Button>
                       ) : (
-                        <HoldToConfirmButton variant="ghost" size="sm" holdingLabel="Holding…">
+                        <HoldToConfirmButton variant="ghost" size="sm" holdingLabel="Holding…" confirmedLabel="Archived">
                           <Archive className="h-3.5 w-3.5" />
                           Archive
                         </HoldToConfirmButton>

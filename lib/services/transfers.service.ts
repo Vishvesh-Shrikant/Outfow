@@ -459,26 +459,30 @@ export async function voidTransfer(params: {
         await tx.creditCardStatementPayment.deleteMany({
           where: { userId: params.userId, repaymentTransactionId: existing.creditTransactionId },
         })
-        for (const stmtId of affectedStmtIds) {
-          const remaining = await tx.creditCardStatementPayment.aggregate({
-            where: { userId: params.userId, statementId: stmtId },
+        const [remainingGroups, affectedStmts] = await Promise.all([
+          tx.creditCardStatementPayment.groupBy({
+            by: ["statementId"],
+            where: { userId: params.userId, statementId: { in: affectedStmtIds } },
             _sum: { amount: true },
+          }),
+          tx.creditCardStatement.findMany({
+            where: { userId: params.userId, id: { in: affectedStmtIds } },
+          }),
+        ])
+        const remainingMap = new Map(
+          remainingGroups.map(g => [g.statementId, g._sum.amount ?? new Prisma.Decimal(0)])
+        )
+        for (const stmt of affectedStmts) {
+          const paid = remainingMap.get(stmt.id) ?? new Prisma.Decimal(0)
+          const status = paid.lte(0)
+            ? "UNPAID"
+            : paid.gte(stmt.statementAmount)
+              ? "PAID"
+              : "PARTIALLY_PAID"
+          await tx.creditCardStatement.update({
+            where: { userId_id: { userId: params.userId, id: stmt.id } },
+            data: { paidAmount: paid, status },
           })
-          const stmt = await tx.creditCardStatement.findUnique({
-            where: { userId_id: { userId: params.userId, id: stmtId } },
-          })
-          if (stmt) {
-            const paid = remaining._sum.amount ?? new Prisma.Decimal(0)
-            const status = paid.lte(0)
-              ? "UNPAID"
-              : paid.gte(stmt.statementAmount)
-                ? "PAID"
-                : "PARTIALLY_PAID"
-            await tx.creditCardStatement.update({
-              where: { userId_id: { userId: params.userId, id: stmtId } },
-              data: { paidAmount: paid, status },
-            })
-          }
         }
       }
 

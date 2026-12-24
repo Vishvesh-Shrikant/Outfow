@@ -169,11 +169,13 @@ export async function catchUpUserRecurringSchedules(userId: string, timezone: st
     take: 50,
   })
 
-  for (const s of dueSchedules) {
-    await db.$transaction(async tx => {
+  if (dueSchedules.length === 0) return
+
+  await db.$transaction(async tx => {
+    for (const s of dueSchedules) {
       await materializeScheduleOccurrencesTx(tx, s.id, userId, todayStr)
-    })
-  }
+    }
+  })
 }
 
 export async function createRecurringSchedule(params: {

@@ -24,8 +24,10 @@ const FREQ_LABELS: Record<RecurrenceFrequency, string> = {
   WEEKLY: "Weekly",
   MONTHLY: "Monthly",
   QUARTERLY: "Quarterly",
-  YEARLY: "Yearly",
+  YEARLY: "Annually",
 }
+
+const FREQ_ORDER: RecurrenceFrequency[] = ["WEEKLY", "MONTHLY", "QUARTERLY", "YEARLY"]
 
 async function RecurringContent({
   userId,
@@ -135,7 +137,7 @@ async function RecurringContent({
             <CardContent className="divide-y divide-[var(--border)]">
               {actionableOccurrences.map(occ => (
                 <div key={occ.id} className="py-3.5 first:pt-0 last:pb-0 space-y-2.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
                     <div>
                       <div className="flex items-center gap-2 flex-wrap">
                         <strong className="text-sm font-semibold">{occ.paymentName}</strong>
@@ -151,15 +153,15 @@ async function RecurringContent({
                       </span>
                     </div>
 
-                    <div className="flex items-center gap-2">
-                      <details className="relative">
-                        <summary className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--primary)] text-[var(--primary-fg)] px-3 py-1.5 text-xs font-semibold cursor-pointer list-none">
+                    <div className="flex flex-col items-stretch sm:items-end gap-2 w-full sm:w-auto">
+                      <details className="w-full sm:w-auto">
+                        <summary className="inline-flex w-full sm:w-auto items-center justify-center gap-1.5 rounded-[8px] bg-[var(--primary)] text-[var(--primary-fg)] px-3 py-2 text-xs font-semibold cursor-pointer list-none">
                           <CheckCircle2 className="h-3.5 w-3.5" />
                           Confirm Paid
                         </summary>
                         <form
                           action={manageRecurring}
-                          className="mt-2 rounded-xl border border-[var(--border)] bg-[var(--surface-elevated)] p-3.5 space-y-2.5 w-72 shadow-xl"
+                          className="mt-2 rounded-[12px] border border-[var(--border)] bg-[var(--surface-elevated)] p-3.5 space-y-2.5 w-full sm:w-72"
                         >
                           <IdempotencyInput />
                           <input type="hidden" name="intent" value="confirm" />
@@ -172,7 +174,7 @@ async function RecurringContent({
                               required
                               pattern="[0-9]{1,12}([.][0-9]{1,2})?"
                               defaultValue={occ.expectedAmount.toFixed(2)}
-                              className="h-8 text-xs"
+                              className="h-9 text-xs"
                             />
                           </label>
                           <label className="field">
@@ -182,13 +184,13 @@ async function RecurringContent({
                               type="date"
                               required
                               defaultValue={workspace.todayStr}
-                              className="h-8 text-xs"
+                              className="h-9 text-xs"
                             />
                           </label>
                           {occ.account.archivedAt && (
                             <label className="field">
                               Active Account (original was archived)
-                              <select name="accountId" required className="h-8 text-xs">
+                              <select name="accountId" required className="h-9 text-xs">
                                 {accounts.map(a => (
                                   <option key={a.id} value={a.id}>
                                     {a.name}
@@ -203,11 +205,11 @@ async function RecurringContent({
                         </form>
                       </details>
 
-                      <form action={manageRecurring}>
+                      <form action={manageRecurring} className="w-full sm:w-auto">
                         <IdempotencyInput />
                         <input type="hidden" name="intent" value="skip" />
                         <input type="hidden" name="id" value={occ.id} />
-                        <Button type="submit" variant="secondary" size="sm">
+                        <Button type="submit" variant="secondary" size="sm" className="w-full sm:w-auto">
                           <SkipForward className="h-3.5 w-3.5" />
                           Skip
                         </Button>
@@ -380,17 +382,34 @@ async function RecurringContent({
 
         {(() => {
           const visibleSchedules = workspace.schedules.filter(s => s.status !== "CANCELLED")
+          const groupedByFrequency = FREQ_ORDER.map(freq => ({
+            frequency: freq,
+            label: FREQ_LABELS[freq],
+            items: visibleSchedules.filter(s => s.frequency === freq),
+          })).filter(group => group.items.length > 0)
+
           return (
-            <div className="space-y-4">
+            <div className="space-y-6">
               <h2 className="text-base font-semibold">All Recurring Schedules ({visibleSchedules.length})</h2>
-              {visibleSchedules.length === 0 ? (
+              {groupedByFrequency.length === 0 ? (
                 <Card>
                   <CardContent className="py-10 text-center text-sm text-[var(--muted)]">
                     No recurring schedules created yet.
                   </CardContent>
                 </Card>
               ) : (
-                visibleSchedules.map(schedule => {
+                groupedByFrequency.map(group => (
+                  <div key={group.frequency} className="space-y-3">
+                    <div className="flex items-center justify-between border-b border-[var(--border)] pb-2">
+                      <h3 className="text-xs font-semibold uppercase tracking-wide text-[var(--muted)] m-0">
+                        {group.label}
+                      </h3>
+                      <span className="text-xs text-[var(--muted)] tabular-nums">
+                        {group.items.length}
+                      </span>
+                    </div>
+                    <div className="space-y-4">
+                      {group.items.map(schedule => {
               const anchorDay = fromDbDate(schedule.recurrenceAnchor).slice(8, 10)
               return (
                 <Card key={schedule.id}>
@@ -491,6 +510,7 @@ async function RecurringContent({
                               variant="destructive"
                               size="sm"
                               holdingLabel="Keep holding…"
+                              confirmedLabel="Cancelled"
                               className="w-full"
                             >
                               Hold to cancel permanently
@@ -668,9 +688,12 @@ async function RecurringContent({
                   </InlineEditScope>
                 </Card>
               )
-            })
-          )}
-        </div>
+            })}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
           )
         })()}
       </>

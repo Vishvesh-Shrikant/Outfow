@@ -211,20 +211,24 @@ export async function reverseOrAdjustInvestmentTransactionTx(
             investmentId: inv.id,
             status: { in: ["PENDING", "ALLOTMENT_PENDING", "POSTPONED"] },
           },
+          select: { id: true },
         })
-        for (const rem of openRems) {
-          await tx.investmentValuationReminder.update({
-            where: { id: rem.id },
-            data: { status: "DISMISSED" },
-          })
-          await tx.notificationJob.updateMany({
-            where: {
-              userId: params.userId,
-              investmentValuationReminderId: rem.id,
-              status: { in: ["PENDING", "RETRY_PENDING"] },
-            },
-            data: { status: "CANCELLED" },
-          })
+        const openRemIds = openRems.map(r => r.id)
+        if (openRemIds.length > 0) {
+          await Promise.all([
+            tx.investmentValuationReminder.updateMany({
+              where: { id: { in: openRemIds }, userId: params.userId },
+              data: { status: "DISMISSED" },
+            }),
+            tx.notificationJob.updateMany({
+              where: {
+                userId: params.userId,
+                investmentValuationReminderId: { in: openRemIds },
+                status: { in: ["PENDING", "RETRY_PENDING"] },
+              },
+              data: { status: "CANCELLED" },
+            }),
+          ])
         }
       }
     } else if (isWithdrawalEvent(detail.eventType)) {
@@ -467,27 +471,31 @@ export async function recordInvestmentWithdrawal(params: {
           },
         })
 
-        // Close any active reminders
+        // Close any active reminders in a single batch
         const openRems = await tx.investmentValuationReminder.findMany({
           where: {
             userId: params.userId,
             investmentId: inv.id,
             status: { in: ["PENDING", "ALLOTMENT_PENDING", "POSTPONED"] },
           },
+          select: { id: true },
         })
-        for (const rem of openRems) {
-          await tx.investmentValuationReminder.update({
-            where: { id: rem.id },
-            data: { status: "COMPLETED", completedAt: new Date() },
-          })
-          await tx.notificationJob.updateMany({
-            where: {
-              userId: params.userId,
-              investmentValuationReminderId: rem.id,
-              status: { in: ["PENDING", "RETRY_PENDING"] },
-            },
-            data: { status: "CANCELLED" },
-          })
+        const openRemIds = openRems.map(r => r.id)
+        if (openRemIds.length > 0) {
+          await Promise.all([
+            tx.investmentValuationReminder.updateMany({
+              where: { id: { in: openRemIds }, userId: params.userId },
+              data: { status: "COMPLETED", completedAt: new Date() },
+            }),
+            tx.notificationJob.updateMany({
+              where: {
+                userId: params.userId,
+                investmentValuationReminderId: { in: openRemIds },
+                status: { in: ["PENDING", "RETRY_PENDING"] },
+              },
+              data: { status: "CANCELLED" },
+            }),
+          ])
         }
       } else {
         // Partial withdrawal
